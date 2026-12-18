@@ -6,7 +6,7 @@ from .models import ChangeRequest
 
 PLAN_FIELDS = (
     'title', 'description', 'reason', 'change_type', 'impact', 'urgency',
-    'risk_assessment', 'pre_change_testing', 'post_change_testing', 'test_plan',
+    'risk_assessment', 'method_of_procedure', 'pre_change_testing', 'post_change_testing', 'test_plan',
     'rollback_plan', 'verification_plan', 'teams_involved',
     'notification_requirements', 'external_ticket_url', 'external_ticket_id',
     'requested_date', 'window_start', 'window_end',

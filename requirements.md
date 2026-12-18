@@ -35,7 +35,7 @@ pre-alpha; see [Current implementation](#current-implementation).
 ### 1. Initiation and isolation
 
 The requester creates a draft with a title, description, business reason,
-impact, urgency, change type, risk assessment, pre- and post-change testing,
+impact, urgency, change type, risk assessment, method of procedure (MOP), pre- and post-change testing,
 test and rollback plans, teams involved, notification requirements, and
 requested date. Multiple existing NetBox objects, including devices, can be
 associated with the request.
@@ -115,6 +115,7 @@ or exemption design.
 | `status` | Draft, Pending Review, Approved, Scheduled, In Progress, Completed, Failed, Rolled Back, or Cancelled. |
 | `impact`, `urgency`, `priority` | Impact: Low/Medium/High; urgency: Low/Medium/High/Critical; priority: calculated P1–P4 using an agreed matrix. |
 | `risk_assessment` | Assessment of the change's risks. |
+| `method_of_procedure` | Steps for implementing the change; optional while the request is a draft. |
 | `pre_change_testing`, `post_change_testing` | Tests to perform before and after implementation, respectively. |
 | `test_plan`, `rollback_plan`, `verification_plan` | Test approach, recovery plan, and verification criteria or evidence; test and rollback plans are required before leaving Draft. |
 | `teams_involved` | Teams responsible for, consulted on, or otherwise involved in the change. |

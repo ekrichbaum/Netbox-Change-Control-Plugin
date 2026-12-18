@@ -23,6 +23,7 @@ class ChangeRequest(models.Model):
     urgency = models.CharField(max_length=10, choices=[(x.value, x.name.title()) for x in Urgency])
     priority = models.CharField(max_length=2, choices=[(x.value, x.value) for x in Priority])
     risk_assessment = models.TextField(blank=True)
+    method_of_procedure = models.TextField('Method of Procedure (MOP)', blank=True)
     pre_change_testing = models.TextField(blank=True)
     post_change_testing = models.TextField(blank=True)
     test_plan = models.TextField(blank=True)

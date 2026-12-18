@@ -11,8 +11,9 @@ for staged changes. The plugin is intended to control merges and maintenance
 windows. Editing the plan or branch invalidates approvals. Direct NetBox
 changes outside a request remain allowed.
 
-The plugin provides a draft-only UI, persistent draft revisions, creation and
-revision audit events, and priority calculation. It also contains an older
+The plugin provides a draft-only UI, including a Method of Procedure (MOP)
+field, persistent draft revisions, creation and revision audit events, and
+priority calculation. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
@@ -26,6 +27,70 @@ operational procedures must be addressed before use.
 The project aims to support evidence relevant to SOC 2, ISO 27001, PCI DSS,
 HIPAA, and SOX as applicable. It does not establish compliance or guarantee
 that any control is satisfied. Direct NetBox changes are not blocked.
+
+## Installation
+
+**For a disposable test instance only.** This pre-alpha plugin has not been
+validated in NetBox and is not suitable for operational use. The following
+steps assume a Linux installation at `/opt/netbox` targeting NetBox 4.7.7;
+adjust paths and service commands for your installation.
+
+The planned workflow requires NetBox Branching. The current draft-only code
+does not integrate with it; to test with Branching installed, follow its
+[installation and configuration instructions](https://github.com/netboxlabs/netbox-branching/blob/v1.2.5/README.md#installation)
+and verify version compatibility separately.
+
+### 1. Add the package
+
+Add the following line to `/opt/netbox/local_requirements.txt`, preserving any
+existing entries:
+
+```text
+netbox-change-control @ git+https://github.com/ekrichbaum/Netbox-Change-Control-Plugin.git@main
+```
+
+Git and access to the repository are required when NetBox installs its local
+requirements. `main` is a moving development branch; replace it with a tested
+commit or tag when a reproducible installation is needed.
+
+### 2. Enable the plugin
+
+Add `netbox_change_control` to the existing `PLUGINS` list in
+`/opt/netbox/netbox/netbox/configuration.py`:
+
+```python
+PLUGINS = [
+    # Keep any other enabled plugins here.
+    'netbox_change_control',
+]
+```
+
+No plugin-specific `PLUGINS_CONFIG` settings are currently required. Preserve
+any existing configuration for other plugins.
+
+### 3. Install and initialize
+
+After updating both files, run the NetBox upgrade script, then restart NetBox
+and its workers:
+
+```sh
+sudo /opt/netbox/upgrade.sh
+sudo systemctl restart netbox netbox-rq
+```
+
+The upgrade script rebuilds NetBox's virtual environment, installs local
+requirements, applies database migrations, and collects static files. Plan for
+service interruption and use the deployment-specific procedure for container
+installations. If the script was run before enabling the plugin, rerun it after
+the configuration change so the plugin's migration is applied.
+
+### 4. Grant access and verify
+
+Grant users the `view`, `add`, and `change` permissions for change request
+drafts as appropriate. In NetBox, open **Plugins > Change Control > Change
+request drafts**, create a draft, and edit it to confirm that its priority and
+revision history are recorded. See the manual validation checks below before
+relying on any behavior.
 
 ## Prototype tests
 
@@ -46,11 +111,7 @@ permissions, PostgreSQL locking, branch routing, or the real NetBox UI.
 
 ## Manual NetBox validation
 
-Use a disposable, non-production NetBox 4.7.7 installation. Install the plugin
-from this source, enable `netbox_change_control` in `PLUGINS`, and run NetBox's
-migrations. Grant the appropriate `view`, `add`, and `change` permissions for
-change request drafts. Under Plugins, create and edit a draft and verify its
-priority and revision history. Check that unauthorized users and users with
-constrained object permissions cannot view or edit excluded drafts. With
-NetBox Branching installed, also verify that drafts remain global when a
-branch is active. These checks do not establish merge safety.
+On the disposable installation described above, check that unauthorized users
+and users with constrained object permissions cannot view or edit excluded
+drafts. With NetBox Branching installed, also verify that drafts remain global
+when a branch is active. These checks do not establish merge safety.

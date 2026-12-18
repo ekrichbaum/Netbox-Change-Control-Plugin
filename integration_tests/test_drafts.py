@@ -3,7 +3,9 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
-from django.test import TestCase
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from netbox_change_control.forms import ChangeRequestForm
@@ -131,3 +133,52 @@ class DraftTests(TestCase):
         change = ChangeRequest.objects.get()
         self.assertEqual(change.priority, 'P2')
         self.assertEqual(change.requester, self.user)
+
+    def test_method_of_procedure_is_saved_displayed_and_revisioned(self):
+        self.client.force_login(self.user)
+        add_url = reverse('plugins:netbox_change_control:changerequest_add')
+        response = self.client.post(add_url, {
+            **self.data, 'method_of_procedure': '1. Back up configuration.',
+        })
+        self.assertEqual(response.status_code, 302)
+        change = ChangeRequest.objects.get()
+        self.assertEqual(change.method_of_procedure, '1. Back up configuration.')
+        self.assertEqual(
+            change.revisions.get(number=1).plan['method_of_procedure'],
+            '1. Back up configuration.',
+        )
+        self.assertContains(self.client.get(change.get_absolute_url()), '1. Back up configuration.')
+        edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+        self.assertContains(self.client.get(edit_url), '1. Back up configuration.')
+        response = self.client.post(edit_url, {
+            **self.data, 'method_of_procedure': '1. Back up and verify.',
+            'revision_number': 1,
+        })
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.method_of_procedure, '1. Back up and verify.')
+        self.assertEqual(change.revisions.get(number=1).plan['method_of_procedure'], '1. Back up configuration.')
+        self.assertEqual(change.revisions.get(number=2).plan['method_of_procedure'], '1. Back up and verify.')
+        self.assertIn('method_of_procedure', change.audit_events.last().details['changed_fields'])
+
+
+class MethodOfProcedureMigrationTests(TransactionTestCase):
+    def test_existing_drafts_and_revisions_survive_migration(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0001_initial')])
+        old_apps = executor.loader.project_state([('netbox_change_control', '0001_initial')]).apps
+        user = old_apps.get_model('auth', 'User').objects.create(username='existing')
+        change = old_apps.get_model('netbox_change_control', 'ChangeRequest').objects.create(
+            title='Existing draft', impact='low', urgency='low', priority='P4',
+            requester_id=user.pk, requester_snapshot='existing',
+        )
+        old_apps.get_model('netbox_change_control', 'ChangeRevision').objects.create(
+            change_request_id=change.pk, number=1, actor_id=user.pk,
+            actor_snapshot='existing', plan={'title': 'Existing draft'},
+        )
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0002_changerequest_method_of_procedure')])
+        change = ChangeRequest.objects.get(pk=change.pk)
+        self.assertEqual(change.method_of_procedure, '')
+        self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft'})
