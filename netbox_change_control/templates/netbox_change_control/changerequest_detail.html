@@ -3,11 +3,13 @@
 {% block title %}{{ change.ticket_number }}: {{ change.title }}{% endblock %}
 {% block content %}
 <div class="container-fluid">
-  <div class="alert alert-warning">Draft only. No branch is associated and no approvals or merges are available.</div>
+  <div class="alert alert-warning">Draft only. Branch associations do not prevent merges; approvals and controlled merges are not available.</div>
   {% if can_edit %}
     <a class="btn btn-primary mb-3" href="{% url 'plugins:netbox_change_control:changerequest_edit' change.pk %}">Edit draft</a>
   {% endif %}
   <dl>
+    <dt>Associated branch</dt>
+    <dd>{% if visible_branch %}<a href="{{ visible_branch.get_absolute_url }}">{{ visible_branch }}</a>{% elif change.branch_link_id %}Restricted branch{% else %}Not associated{% endif %}</dd>
     <dt>Requester</dt><dd>{{ change.requester_snapshot }}</dd>
     <dt>Change type</dt><dd>{{ change.get_change_type_display }}</dd>
     <dt>Impact / urgency / priority</dt><dd>{{ change.impact }} / {{ change.urgency }} / {{ change.priority }}</dd>
@@ -27,10 +29,10 @@
     <dt>Maintenance window</dt><dd>{{ change.window_start|default:"Not specified" }} - {{ change.window_end|default:"Not specified" }}</dd>
   </dl>
   <h2>Revision history</h2>
-  {% for revision in revisions %}
+  {% for revision, plan in history %}
     <details>
       <summary>Revision {{ revision.number }} - {{ revision.actor_snapshot }} - {{ revision.created_at }}</summary>
-      <dl>{% for field, value in revision.plan.items %}<dt>{{ field }}</dt><dd>{{ value|default_if_none:""|linebreaksbr }}</dd>{% endfor %}</dl>
+      <dl>{% for field, value in plan.items %}<dt>{{ field }}</dt><dd>{{ value|default_if_none:""|linebreaksbr }}</dd>{% endfor %}</dl>
     </details>
   {% endfor %}
 </div>

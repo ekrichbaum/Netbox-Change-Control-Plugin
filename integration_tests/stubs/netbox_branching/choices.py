@@ -1,0 +1,2 @@
+class BranchStatusChoices:
+    READY = 'ready'

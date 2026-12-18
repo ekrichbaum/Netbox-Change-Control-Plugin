@@ -5,12 +5,17 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
+from netbox_branching.models import Branch
+
 from netbox_change_control.forms import ChangeRequestForm
-from netbox_change_control.models import AuditEvent, ChangeRequest, ChangeRevision
-from netbox_change_control.services import StaleRevision, save_draft
+from netbox_change_control.models import (
+    AuditEvent, BranchMergeBlock, BranchReference, ChangeRequest, ChangeRevision,
+)
+from netbox_change_control.services import InvalidBranch, StaleRevision, save_draft
 from utilities.querysets import RestrictedQuerySet
 
 
@@ -27,7 +32,7 @@ class DraftTests(TestCase):
         }
 
     def cleaned(self, **overrides):
-        form = ChangeRequestForm(data={**self.data, **overrides})
+        form = ChangeRequestForm(data={**self.data, **overrides}, user=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         return form.cleaned_data
 
@@ -161,6 +166,119 @@ class DraftTests(TestCase):
         self.assertEqual(change.revisions.get(number=2).plan['method_of_procedure'], '1. Back up and verify.')
         self.assertIn('method_of_procedure', change.audit_events.last().details['changed_fields'])
 
+    def grant_branch_permissions(self, user):
+        user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='netbox_branching',
+            codename__in=('view_branch', 'change_branch'),
+        ))
+
+    def test_branch_selection_is_informational_revisioned_and_reserved(self):
+        self.grant_branch_permissions(self.user)
+        first = Branch.objects.create(name='First test branch')
+        second = Branch.objects.create(name='Second test branch')
+        self.client.force_login(self.user)
+        add_url = reverse('plugins:netbox_change_control:changerequest_add')
+        response = self.client.post(add_url, {**self.data, 'branch': first.pk})
+        self.assertEqual(response.status_code, 302)
+        change = ChangeRequest.objects.get()
+        self.assertEqual(change.branch_link.branch_id, first.pk)
+        self.assertFalse(BranchMergeBlock.objects.exists())
+        self.assertEqual(change.revisions.get(number=1).plan['branch'], {
+            'id': first.pk, 'name': first.name,
+        })
+        detail = self.client.get(change.get_absolute_url())
+        self.assertContains(detail, 'First test branch')
+        self.assertContains(detail, 'do not prevent merges')
+
+        edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+        response = self.client.post(edit_url, {**self.data, 'branch': second.pk, 'revision_number': 1})
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.branch_link.branch_id, second.pk)
+        self.assertEqual(change.revisions.get(number=2).plan['branch']['id'], second.pk)
+        self.assertIn('branch', change.audit_events.last().details['changed_fields'])
+        self.assertEqual(BranchReference.objects.filter(change_request=change).count(), 2)
+        with self.assertRaises(ProtectedError):
+            first.delete()
+        with self.assertRaises(ProtectedError):
+            second.delete()
+
+        another = self.cleaned(title='Another request')
+        another['branch'] = first
+        with self.assertRaisesMessage(InvalidBranch, 'already associated'):
+            save_draft(actor=self.user, data=another)
+        self.assertEqual(ChangeRequest.objects.count(), 1)
+        response = self.client.post(edit_url, {**self.data, 'branch': first.pk, 'revision_number': 2})
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.branch_link.branch_id, first.pk)
+        self.assertEqual(BranchReference.objects.count(), 2)
+        response = self.client.post(edit_url, {**self.data, 'branch': '', 'revision_number': 3})
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertIsNone(change.branch_link_id)
+        self.assertIsNone(change.revisions.get(number=4).plan['branch'])
+        with self.assertRaises(ProtectedError):
+            first.delete()
+
+    def test_branch_reference_rolls_back_if_audit_fails(self):
+        self.grant_branch_permissions(self.user)
+        branch = Branch.objects.create(name='Test branch')
+        data = self.cleaned(branch=branch.pk)
+        with patch.object(AuditEvent.objects, 'using') as using:
+            using.return_value.create.side_effect = RuntimeError('audit unavailable')
+            with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
+                save_draft(actor=self.user, data=data)
+        self.assertFalse(ChangeRequest.objects.exists())
+        self.assertFalse(BranchReference.objects.exists())
+
+    def test_branch_visibility_and_permissions_are_enforced(self):
+        self.grant_branch_permissions(self.user)
+        branch = Branch.objects.create(name='Sensitive branch')
+        change = save_draft(actor=self.user, data=self.cleaned(branch=branch.pk))
+        other = get_user_model().objects.create_user(username='other')
+        other.user_permissions.add(*self.user.user_permissions.filter(
+            content_type__app_label='netbox_change_control'
+        ))
+        self.client.force_login(other)
+        detail = self.client.get(change.get_absolute_url())
+        self.assertContains(detail, 'Restricted branch')
+        self.assertNotContains(detail, 'Sensitive branch')
+        edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+        edit_page = self.client.get(edit_url)
+        self.assertNotContains(edit_page, 'Sensitive branch')
+        self.assertContains(edit_page, 'You cannot change the branch reference')
+        response = self.client.post(edit_url, {
+            **self.data, 'title': 'Permitted edit', 'branch': '', 'revision_number': 1,
+        })
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.branch_link.branch_id, branch.pk)
+
+        forged = self.cleaned()
+        forged['branch'] = branch
+        with self.assertRaisesMessage(InvalidBranch, 'must be able to view and change'):
+            save_draft(actor=other, data=forged)
+
+    def test_unready_and_object_restricted_branches_cannot_be_selected(self):
+        self.grant_branch_permissions(self.user)
+        unready = Branch.objects.create(name='Unready', status='new')
+        hidden = Branch.objects.create(name='Hidden')
+        original_restrict = RestrictedQuerySet.restrict
+
+        def restrict_branches(queryset, user, action='view'):
+            queryset = original_restrict(queryset, user, action)
+            return queryset.exclude(pk=hidden.pk) if queryset.model is Branch else queryset
+
+        with patch.object(RestrictedQuerySet, 'restrict', restrict_branches):
+            for branch in (unready, hidden):
+                form = ChangeRequestForm(data={**self.data, 'branch': branch.pk}, user=self.user)
+                self.assertFalse(form.is_valid())
+                data = self.cleaned()
+                data['branch'] = branch
+                with self.assertRaises(InvalidBranch):
+                    save_draft(actor=self.user, data=data)
+
 
 class MethodOfProcedureMigrationTests(TransactionTestCase):
     def test_existing_drafts_and_revisions_survive_migration(self):
@@ -184,6 +302,33 @@ class MethodOfProcedureMigrationTests(TransactionTestCase):
 
         executor = MigrationExecutor(connection)
         executor.migrate([('netbox_change_control', '0002_changerequest_method_of_procedure')])
-        change = ChangeRequest.objects.get(pk=change.pk)
+        new_apps = executor.loader.project_state([
+            ('netbox_change_control', '0002_changerequest_method_of_procedure')
+        ]).apps
+        change = new_apps.get_model('netbox_change_control', 'ChangeRequest').objects.get(pk=change.pk)
         self.assertEqual(change.method_of_procedure, '')
+        self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft'})
+
+    def test_existing_drafts_remain_unlinked_after_branch_migration(self):
+        def restore_migrations():
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0003_branchmergeblock')])
+        old_apps = executor.loader.project_state([('netbox_change_control', '0003_branchmergeblock')]).apps
+        user = old_apps.get_model('auth', 'User').objects.create(username='existing')
+        old_change = old_apps.get_model('netbox_change_control', 'ChangeRequest').objects.create(
+            title='Existing draft', impact='low', urgency='low', priority='P4',
+            requester_id=user.pk, requester_snapshot='existing',
+        )
+        old_apps.get_model('netbox_change_control', 'ChangeRevision').objects.create(
+            change_request_id=old_change.pk, number=1, actor_id=user.pk,
+            actor_snapshot='existing', plan={'title': 'Existing draft'},
+        )
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0004_branch_reference')])
+        change = ChangeRequest.objects.get(pk=old_change.pk)
+        self.assertIsNone(change.branch_link_id)
         self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft'})

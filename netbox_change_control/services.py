@@ -1,8 +1,10 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
+from netbox_branching.models import Branch
+
 from .forms import PLAN_FIELDS
-from .models import AuditEvent, ChangeRequest, ChangeRevision
+from .models import AuditEvent, BranchReference, ChangeRequest, ChangeRevision
 from .policy import calculate_priority
 
 
@@ -10,10 +12,18 @@ class StaleRevision(ValidationError):
     pass
 
 
+class InvalidBranch(ValidationError):
+    pass
+
+
 def _plan(change):
+    reference = change.branch_link if change.branch_link_id else None
     return {
         **{field: getattr(change, field) for field in PLAN_FIELDS},
         'priority': change.priority,
+        'branch': (
+            {'id': reference.branch_id, 'name': reference.name_snapshot} if reference else None
+        ),
     }
 
 
@@ -39,9 +49,43 @@ def save_draft(*, actor, data, pk=None, expected_revision=None):
                 raise StaleRevision('This draft changed since you opened it. Reload and try again.')
             previous = _plan(change)
 
+        reference = change.branch_link if change.branch_link_id else None
+        selected = data['branch'] if 'branch' in data else (reference.branch if reference else None)
+        if selected is not None and (not isinstance(selected, Branch) or selected.pk is None):
+            raise InvalidBranch('Select a valid branch.')
+        current_branch_id = reference.branch_id if reference else None
+        selected_id = selected.pk if selected else None
+        branch_changed = selected_id != current_branch_id
+        if branch_changed:
+            branch_ids = [value for value in (current_branch_id, selected_id) if value is not None]
+            permitted = {
+                branch.pk: branch for branch in
+                Branch.objects.using('default').restrict(actor, 'view').restrict(actor, 'change')
+                .filter(pk__in=branch_ids).order_by('pk').select_for_update()
+            }
+            if any(branch_id not in permitted for branch_id in branch_ids):
+                raise InvalidBranch('You must be able to view and change the selected and current branches.')
+            if selected_id is not None:
+                selected = permitted[selected_id]
+                if not selected.ready:
+                    raise InvalidBranch('The selected branch must be Ready.')
+                reference = BranchReference.objects.using('default').filter(branch_id=selected_id).first()
+                if reference is not None and reference.change_request_id != change.pk:
+                    raise InvalidBranch('This branch is already associated with another draft.')
+            else:
+                reference = None
+
         for field in PLAN_FIELDS:
             setattr(change, field, data[field])
         change.priority = calculate_priority(change.impact, change.urgency).value
+        if pk is None:
+            change.full_clean(exclude=('ticket_number',))
+            change.save(using='default')
+        if branch_changed and selected_id is not None and reference is None:
+            reference = BranchReference.objects.using('default').create(
+                change_request=change, branch=selected, name_snapshot=selected.name,
+            )
+        change.branch_link = reference
         change.full_clean(exclude=('ticket_number',))
         current = _plan(change)
         if previous == current:

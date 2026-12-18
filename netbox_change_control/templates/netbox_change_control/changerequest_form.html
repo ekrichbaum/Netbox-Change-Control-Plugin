@@ -3,7 +3,8 @@
 {% block title %}{% if change %}Edit {{ change.ticket_number }}{% else %}New change request draft{% endif %}{% endblock %}
 {% block content %}
 <div class="container-fluid">
-  <div class="alert alert-warning">Drafts cannot be submitted, approved, linked to branches, or merged yet.</div>
+  <div class="alert alert-warning">Branch associations are informational only and do not prevent merges. Drafts cannot be submitted, approved, or merged through this plugin.</div>
+  {% if branch_restricted %}<div class="alert alert-info">You cannot change the branch reference without permission to view and change that branch.</div>{% endif %}
   <form method="post">
     {% csrf_token %}
     {{ form.as_p }}

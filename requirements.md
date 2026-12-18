@@ -201,16 +201,20 @@ Source inspection of Branching 1.2.5 identifies specific limitations:
 check it, but dry runs skip the validator. The API can enqueue a merge job
 before the job checks that validator. A sync may also create synthetic
 `ObjectChange` records attributed to the sync operator, so treating every
-record's user as an original branch author is not reliable. Five isolated
+record's user as an original branch author is not reliable. Seven isolated
 merge-validator compatibility probes passed on the NetBox installation with
 Branching 1.2.5. They use mocks and do not establish protection in live web or
 job workers. An internal blocking foundation now registers a validator and
 an uncached pre-merge receiver, backed by an initially empty table in the
-existing NetBox database. No supported action creates blocks or binds branches.
-The receiver also blocks dry runs; its real-installation probes have not yet
-been run. Missing tables or database errors abort affected checks. Worker
-registration, concurrent binding and merges, branch deletion protection, and
-authorship remain unresolved, so this is not an operational safeguard. The
+existing NetBox database. No supported action creates merge blocks. Drafts can
+reference an existing branch for information only; this does not protect it.
+The receiver also blocks dry runs; its probes simulate blocked branches and
+jobs in the management-command process. Missing tables or database errors
+abort affected checks. Worker registration, concurrent binding and merges,
+branch deletion protection, and authorship remain unresolved, so this is not
+an operational safeguard. A superuser-only web diagnostic and an on-demand
+job diagnostic can inspect hook registration and guard-table access in sampled
+processes, but cannot prove coverage of all workers or merge safety. The
 authorship compatibility test has not been run on the installation. A
 read-only management command reported four unmerged records and two recorded
 user IDs on a test branch, without missing user IDs or username snapshots.
@@ -300,7 +304,8 @@ remain to be implemented and validated.
 ## Current implementation
 
 The repository is pre-alpha and not ready for operational use. A draft-only UI
-persists change plans, preserved revisions, and creation/revision audit events;
+persists change plans, informational existing-branch references, preserved
+revisions, and creation/revision audit events;
 it calculates priority and enforces NetBox object permissions on its paths.
 Installation and draft add/edit have also been manually exercised in NetBox;
 permissions, branching, and concurrency still need real integration validation.
@@ -311,8 +316,11 @@ records; cross-schema routing must still be verified.
 The standalone prototype models two sequential named approvals in memory; this
 is superseded by role-based routing. Priority and Normal/Emergency role
 calculations are not connected to an authorization or submission workflow.
-There is no inventory object linkage, API, branch binding, submission,
-approval, or merge action. The internal merge-blocking hooks do not establish
+The branch reference requires Branching 1.2.5; its historical references reserve
+the branch for one draft and protect the branch record from deletion through
+Django. This does not prevent direct schema deprovisioning or establish merge
+protection. There is no inventory object linkage, API, branch creation,
+submission, approval, or merge action. The internal merge-blocking hooks do not establish
 operational protection; no branches are blocked by default. No compliance or
 operational guarantees are made.
 

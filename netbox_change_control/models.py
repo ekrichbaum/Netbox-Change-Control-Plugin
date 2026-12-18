@@ -40,6 +40,9 @@ class ChangeRequest(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+'
     )
     requester_snapshot = models.CharField(max_length=255)
+    branch_link = models.OneToOneField(
+        'BranchReference', on_delete=models.PROTECT, null=True, blank=True, related_name='+'
+    )
     revision_number = models.PositiveIntegerField(default=1, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -91,3 +94,13 @@ class AuditEvent(models.Model):
 
 class BranchMergeBlock(models.Model):
     branch_id = models.PositiveBigIntegerField(unique=True)
+
+
+class BranchReference(models.Model):
+    change_request = models.ForeignKey(
+        ChangeRequest, on_delete=models.PROTECT, related_name='branch_references'
+    )
+    branch = models.OneToOneField(
+        'netbox_branching.Branch', on_delete=models.PROTECT, related_name='change_control_reference'
+    )
+    name_snapshot = models.CharField(max_length=100)

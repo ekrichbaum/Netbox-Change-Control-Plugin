@@ -1,4 +1,5 @@
 from django.apps import apps
+from django.core.exceptions import ImproperlyConfigured
 
 from netbox.plugins import PluginConfig
 
@@ -13,10 +14,11 @@ class ChangeControlConfig(PluginConfig):
     max_version = '4.7.99'
 
     def ready(self):
+        if not apps.is_installed('netbox_branching'):
+            raise ImproperlyConfigured('Change Control requires NetBox Branching to be enabled.')
         super().ready()
-        if apps.is_installed('netbox_branching'):
-            from .merge_guard import register_merge_guard
-            register_merge_guard()
+        from .merge_guard import register_merge_guard
+        register_merge_guard()
 
 
 config = ChangeControlConfig

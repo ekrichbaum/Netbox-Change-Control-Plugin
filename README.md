@@ -12,8 +12,8 @@ windows. Editing the plan or branch invalidates approvals. Direct NetBox
 changes outside a request remain allowed.
 
 The plugin provides a draft-only UI, including a Method of Procedure (MOP)
-field, persistent draft revisions, creation and revision audit events, and
-priority calculation. It also contains an older
+field, informational links to existing branches, persistent draft revisions,
+creation and revision audit events, and priority calculation. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
@@ -21,9 +21,11 @@ Initial installation and draft creation/editing have been manually exercised in
 NetBox. Limited Branching compatibility probes have also been run, but merge
 protection and authorship have not been validated. An internal, inactive merge
 blocking foundation is registered when Branching is enabled; it is not an
-operational safeguard. The plugin does **not** provide an API, inventory links,
-branch creation or binding, submission, approvals, or an authorized merge
-workflow. No branches are blocked by default. Do not rely on it for change
+operational safeguard. A draft's branch reference does **not** block or
+authorize merges, verify authorship, or establish that a branch is dedicated.
+The plugin does **not** provide an API, inventory links, branch creation,
+submission, approvals, or an authorized merge workflow. No branches are blocked
+by default. Do not rely on it for change
 management or compliance evidence.
 Approver eligibility, retention, access controls, evidence integrity, and
 operational procedures must be addressed before use.
@@ -39,9 +41,12 @@ fully validated and is not suitable for operational use. The following
 steps assume a Linux installation at `/opt/netbox` targeting NetBox 4.7.7;
 adjust paths and service commands for your installation.
 
-The planned workflow requires NetBox Branching. To test with Branching installed, follow its
+NetBox Branching 1.2.5 is required, including its configuration and database
+router, even when using drafts without a branch. Follow its
 [installation and configuration instructions](https://github.com/netboxlabs/netbox-branching/blob/v1.2.5/README.md#installation)
-and verify version compatibility separately.
+before enabling Change Control. The Change Control package declares the
+Branching package dependency, but installing it does not enable or configure
+the plugin.
 
 ### 1. Add the package
 
@@ -58,12 +63,13 @@ commit or tag when a reproducible installation is needed.
 
 ### 2. Enable the plugin
 
-Add `netbox_change_control` to the existing `PLUGINS` list in
+Add both plugins to the existing `PLUGINS` list in
 `/opt/netbox/netbox/netbox/configuration.py`:
 
 ```python
 PLUGINS = [
     # Keep any other enabled plugins here.
+    'netbox_branching',
     'netbox_change_control',
 ]
 ```
@@ -98,10 +104,19 @@ the configuration change so the plugin's migration is applied.
 ### 4. Grant access and verify
 
 Grant users the `view`, `add`, and `change` permissions for change request
-drafts as appropriate. In NetBox, open **Plugins > Change Control > Change
-request drafts**, create a draft, and edit it to confirm that its priority and
-revision history are recorded. See the manual validation checks below before
-relying on any behavior.
+drafts as appropriate. To select or change a branch reference, they also need
+NetBox Branching `view` and `change` permissions for the relevant branches.
+In NetBox, open **Plugins > Change Control > Change request drafts**, create a
+draft, and optionally select an existing Ready branch. Confirm the association
+and revision history are recorded. See the manual validation checks below
+before relying on any behavior.
+
+A branch may be referenced by only one draft, including after it is replaced
+or removed from that draft. Historical references retain the branch's original
+name and prevent deletion of the branch record through Django while the
+reference exists. A user without permission to view a referenced branch sees
+it as restricted. Direct schema deprovisioning and privileged database changes
+are not prevented by this reference.
 
 ## Prototype tests
 
@@ -165,8 +180,7 @@ Django's database-creating test runner:
 ```
 
 The probes use unsaved branch objects and mocks; they do not merge a branch or
-enqueue a job. The original five probes passed on a NetBox installation with
-Branching 1.2.5; the two newer signal-hook probes have not yet been run there.
+enqueue a job. All seven passed on a NetBox installation with Branching 1.2.5.
 They do not verify live web or job workers. They exercise selected form, API,
 job, and direct-call behavior, including the dry-run and cached-indicator
 limitations.
@@ -177,6 +191,35 @@ runs. It is not yet a safe branch-binding or approval mechanism: worker
 registration, concurrent binding and merging, branch deletion, and authorship
 remain unverified. A worker without the plugin or with stale code can bypass
 its hooks. No production branch should depend on this foundation.
+
+### Process registration diagnostics
+
+After updating the plugin, applying migrations, and restarting NetBox and its
+workers, a NetBox superuser can open
+`/plugins/change-control/guard-status/` (include the configured base path, if
+any). The uncached response checks the process serving that request for the
+expected Branching version, registered hooks, and a readable guard table. HTTP
+503 means a check failed; a database error returns an error rather than a
+successful status.
+
+To sample one job execution process, run:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py \
+  check_change_control_worker
+```
+
+This creates a normal NetBox job record in the existing database and queues
+one diagnostic on the configured Branch merge queue. It does not merge or edit
+a branch. Open the job URL printed by the command to see its status and log;
+an errored job or a job that never runs is not a successful check.
+
+Both diagnostics report the host, process ID, and parent process ID. RQ may
+fork a new process for each job, so distinct job process IDs do not prove that
+distinct workers were checked. Load balancers and queues may repeatedly select
+the same process. These are point-in-time samples, not proof that every web
+process or worker is protected, that a merge is safe, or that authorship is
+complete.
 
 ### Developer-only full compatibility tests
 

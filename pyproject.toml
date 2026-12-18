@@ -8,6 +8,7 @@ version = "0.1.0.dev0"
 description = "Change control for NetBox"
 readme = "README.md"
 requires-python = ">=3.12"
+dependencies = ["netboxlabs-netbox-branching==1.2.5"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Framework :: Django",
