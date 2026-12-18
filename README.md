@@ -117,21 +117,47 @@ and users with constrained object permissions cannot view or edit excluded
 drafts. With NetBox Branching installed, also verify that drafts remain global
 when a branch is active. These checks do not establish merge safety.
 
-### Branching compatibility probes
+### Read-only branch inspection
 
-The optional probes target NetBox 4.7.7 and NetBox Branching 1.2.5. Run them
-only in a disposable, non-production installation with both plugins enabled:
+After updating the plugin, an administrator can inspect an existing disposable
+branch using its numeric ID:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py \
+  inspect_change_control_branch <branch-id>
+```
+
+The branch must be **Ready**. The command reads the existing NetBox database
+and branch schema; it does not create a database, edit the branch, invoke merge
+validators, or perform a merge. It reports counts only, without usernames,
+object details, or change contents. For a useful authorship check, use a test
+branch where known test users have staged changes and compare the reported
+distinct user count with the known participants. Run while the branch is idle:
+the counts are not an atomic snapshot.
+
+The sync-message count is only a partial clue: sync can also create other
+synthetic records, and messages are not proof of origin. Missing history,
+unlogged edits, deleted accounts, and renamed users can make attribution
+incomplete. The validator count reflects only the management-command process,
+not the configuration or behavior of web workers or job workers. Neither
+count verifies complete authorship or proves that a merge is protected.
+Approval and merge actions remain unavailable.
+
+### Developer-only compatibility tests
+
+These optional tests target NetBox 4.7.7 and NetBox Branching 1.2.5. They are
+not required to install or operate the plugin. Run them only in a disposable,
+non-production development environment with both plugins enabled:
 
 ```sh
 /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py test \
   netbox_change_control.tests.test_branching_compatibility
 ```
 
-Django creates and destroys a test database. Confirm its configured test
-database is disposable, and that its PostgreSQL user can create the test
-database and schemas. The authorship probe provisions and deletes a branch
-inside that test database. Configure any required test services separately.
-The probes have not yet been run against a real NetBox installation.
+Django's test runner creates and destroys a separate test database. Confirm
+that database is disposable before running the tests. The authorship test
+provisions and deletes a branch in that database. The tests have not yet been
+run against a real NetBox installation.
 
 These are compatibility probes, **not** merge safeguards. They check a
 temporary validator's behavior at selected UI-form, API-enqueue, job, and

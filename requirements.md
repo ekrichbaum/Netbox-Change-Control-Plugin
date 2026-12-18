@@ -203,7 +203,10 @@ before the job checks that validator. A sync may also create synthetic
 `ObjectChange` records attributed to the sync operator, so treating every
 record's user as an original branch author is not reliable. These observations
 do not establish enforcement or complete authorship. The optional compatibility
-probes exercise selected paths; they must be run against the actual installation.
+tests exercise selected paths; they have not been run against the actual
+installation. A read-only management command can report counts for an existing
+ready branch in the NetBox database without running validators or creating
+databases. Its counts do not verify authorship or merge protection.
 
 ## Decisions still needed
 
