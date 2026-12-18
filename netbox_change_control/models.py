@@ -87,3 +87,7 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ('created_at', 'pk')
+
+
+class BranchMergeBlock(models.Model):
+    branch_id = models.PositiveBigIntegerField(unique=True)

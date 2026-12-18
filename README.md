@@ -18,10 +18,13 @@ in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
 Initial installation and draft creation/editing have been manually exercised in
-NetBox, but the plugin has not been validated with NetBox Branching. It does
-**not** provide an API, inventory links, branch creation or binding,
-submission, approvals, or merge controls. Existing NetBox Branching operations
-are not restricted. Do not rely on it for change management or compliance evidence.
+NetBox. Limited Branching compatibility probes have also been run, but merge
+protection and authorship have not been validated. An internal, inactive merge
+blocking foundation is registered when Branching is enabled; it is not an
+operational safeguard. The plugin does **not** provide an API, inventory links,
+branch creation or binding, submission, approvals, or an authorized merge
+workflow. No branches are blocked by default. Do not rely on it for change
+management or compliance evidence.
 Approver eligibility, retention, access controls, evidence integrity, and
 operational procedures must be addressed before use.
 
@@ -36,8 +39,7 @@ fully validated and is not suitable for operational use. The following
 steps assume a Linux installation at `/opt/netbox` targeting NetBox 4.7.7;
 adjust paths and service commands for your installation.
 
-The planned workflow requires NetBox Branching. The current draft-only code
-does not integrate with it; to test with Branching installed, follow its
+The planned workflow requires NetBox Branching. To test with Branching installed, follow its
 [installation and configuration instructions](https://github.com/netboxlabs/netbox-branching/blob/v1.2.5/README.md#installation)
 and verify version compatibility separately.
 
@@ -68,6 +70,14 @@ PLUGINS = [
 
 No plugin-specific `PLUGINS_CONFIG` settings are currently required. Preserve
 any existing configuration for other plugins.
+
+When Branching is enabled, this plugin registers an experimental merge
+validator and pre-merge signal receiver. They read an initially empty
+plugin table in the existing NetBox database, including for unrelated
+branches. A database error or missing migration prevents the affected merge
+check rather than allowing it, and can affect pages evaluating that check.
+The plugin does not yet create branch blocks or provide a supported way to
+manage them; do not create them manually or rely on these hooks for protection.
 
 ### 3. Install and initialize
 
@@ -143,11 +153,36 @@ not the configuration or behavior of web workers or job workers. Neither
 count verifies complete authorship or proves that a merge is protected.
 Approval and merge actions remain unavailable.
 
-### Developer-only compatibility tests
+### Database-free merge compatibility probes
 
-These optional tests target NetBox 4.7.7 and NetBox Branching 1.2.5. They are
-not required to install or operate the plugin. Run them only in a disposable,
-non-production development environment with both plugins enabled:
+These optional probes target NetBox 4.7.7 and NetBox Branching 1.2.5. With
+both plugins enabled, run the isolated merge-validator tests without
+Django's database-creating test runner:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py shell -c \
+  'import sys, unittest; from netbox_change_control.tests.test_branching_compatibility import MergeValidatorCompatibilityTests; r = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(MergeValidatorCompatibilityTests)); sys.exit(not r.wasSuccessful())'
+```
+
+The probes use unsaved branch objects and mocks; they do not merge a branch or
+enqueue a job. The original five probes passed on a NetBox installation with
+Branching 1.2.5; the two newer signal-hook probes have not yet been run there.
+They do not verify live web or job workers. They exercise selected form, API,
+job, and direct-call behavior, including the dry-run and cached-indicator
+limitations.
+
+For a marked branch, the internal blocking foundation checks again at the
+pre-merge signal, even when a validator result was cached, and also blocks dry
+runs. It is not yet a safe branch-binding or approval mechanism: worker
+registration, concurrent binding and merging, branch deletion, and authorship
+remain unverified. A worker without the plugin or with stale code can bypass
+its hooks. No production branch should depend on this foundation.
+
+### Developer-only full compatibility tests
+
+The optional full suite also includes an authorship test that provisions a
+branch. Run it only in a disposable, non-production development environment
+with both plugins enabled:
 
 ```sh
 /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py test \
@@ -156,12 +191,7 @@ non-production development environment with both plugins enabled:
 
 Django's test runner creates and destroys a separate test database. Confirm
 that database is disposable before running the tests. The authorship test
-provisions and deletes a branch in that database. The tests have not yet been
-run against a real NetBox installation.
-
-These are compatibility probes, **not** merge safeguards. They check a
-temporary validator's behavior at selected UI-form, API-enqueue, job, and
-direct-call paths, including known limitations of dry runs and cached
-indicators. The authorship probe checks how a sync records its operator.
-No actual job is queued by the API probe. Passing does not establish complete
+provisions and deletes a branch in that database. That authorship test has not
+yet been run against the real NetBox installation. These tests are not required
+for plugin installation or operation. Passing them does not establish complete
 path coverage, enforce approvals, or protect any branch.

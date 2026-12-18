@@ -1,3 +1,5 @@
+from django.apps import apps
+
 from netbox.plugins import PluginConfig
 
 
@@ -9,6 +11,12 @@ class ChangeControlConfig(PluginConfig):
     base_url = 'change-control'
     min_version = '4.7.7'
     max_version = '4.7.99'
+
+    def ready(self):
+        super().ready()
+        if apps.is_installed('netbox_branching'):
+            from .merge_guard import register_merge_guard
+            register_merge_guard()
 
 
 config = ChangeControlConfig

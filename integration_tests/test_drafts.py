@@ -164,6 +164,11 @@ class DraftTests(TestCase):
 
 class MethodOfProcedureMigrationTests(TransactionTestCase):
     def test_existing_drafts_and_revisions_survive_migration(self):
+        def restore_migrations():
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
         executor = MigrationExecutor(connection)
         executor.migrate([('netbox_change_control', '0001_initial')])
         old_apps = executor.loader.project_state([('netbox_change_control', '0001_initial')]).apps

@@ -9,7 +9,9 @@ from unittest.mock import patch
 from django.apps import apps
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.db import connections
+from django.dispatch import Signal
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
 from django.urls import reverse
 
@@ -24,7 +26,9 @@ if BRANCHING_INSTALLED:
     from netbox_branching.forms import BranchMergeForm
     from netbox_branching.jobs import MergeBranchJob
     from netbox_branching.models import Branch
+    from netbox_branching.signals import pre_merge
     from netbox_branching.utilities import BranchActionIndicator, activate_branch
+    from netbox_change_control.merge_guard import prevent_blocked_merge
 
 
 @skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')
@@ -43,6 +47,15 @@ class MergeValidatorCompatibilityTests(SimpleTestCase):
 
         self.deny = deny
         Branch.register_preaction_check(deny, 'merge')
+
+    def isolate_plugin_pre_merge(self):
+        sync_receivers, _ = pre_merge._live_receivers(Branch)
+        self.assertIn(prevent_blocked_merge, sync_receivers)
+        signal = Signal()
+        signal.connect(prevent_blocked_merge, sender=Branch)
+        patcher = patch('netbox_branching.models.branches.pre_merge', signal)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_committed_direct_merge_and_job_invoke_validator(self):
         with self.assertRaisesRegex(Exception, 'not permitted'):
@@ -120,6 +133,41 @@ class MergeValidatorCompatibilityTests(SimpleTestCase):
         self.assertTrue(self.branch.can_merge)
         fresh = Branch(name='Fresh compatibility probe', status=BranchStatusChoices.READY)
         self.assertFalse(fresh.can_merge)
+
+    def test_plugin_signal_blocks_cached_and_dry_run_merges(self):
+        self.isolate_plugin_pre_merge()
+        Branch._preaction_validators['merge'].remove(self.deny)
+        self.assertTrue(self.branch.can_merge)
+        with (
+            patch('netbox_change_control.merge_guard.is_branch_merge_blocked', return_value=True),
+            patch.object(Branch, 'get_unmerged_changes') as changes,
+        ):
+            for commit in (True, False):
+                with self.subTest(commit=commit):
+                    with self.assertRaisesMessage(PermissionDenied, 'blocked from merging'):
+                        self.branch.merge(user=None, commit=commit)
+            changes.assert_not_called()
+
+    def test_plugin_signal_blocks_job_with_cached_permission(self):
+        self.isolate_plugin_pre_merge()
+        Branch._preaction_validators['merge'].remove(self.deny)
+        self.assertTrue(self.branch.can_merge)
+        runner = MergeBranchJob.__new__(MergeBranchJob)
+        runner.job = SimpleNamespace(object=self.branch, user=None, data={})
+        handler = logging.NullHandler()
+        logger = logging.getLogger('netbox_branching.branch.merge')
+        self.addCleanup(logger.removeHandler, handler)
+        with (
+            patch('netbox_change_control.merge_guard.is_branch_merge_blocked', return_value=True),
+            patch('netbox_branching.jobs.ListHandler', return_value=handler),
+            patch.object(Branch, 'get_unmerged_changes', return_value=object()) as changes,
+            patch.object(Branch, 'get_unsynced_changes') as unsynced,
+            patch.object(MergeBranchJob, '_snapshot_changes_summary', return_value={}),
+        ):
+            unsynced.return_value.exists.return_value = False
+            with self.assertRaisesMessage(PermissionDenied, 'blocked from merging'):
+                runner.run(commit=True)
+            self.assertEqual(changes.call_count, 1)
 
 
 @skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')

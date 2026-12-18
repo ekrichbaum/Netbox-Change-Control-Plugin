@@ -196,17 +196,25 @@ conflicts or that custom validation passed. Branch authorship, stable diff
 hashing, merge correlation, safe global governance storage, and transaction
 boundaries remain integration work to verify with a real installation.
 
-Source inspection of Branching 1.2.5 identifies specific limitations to test:
+Source inspection of Branching 1.2.5 identifies specific limitations:
 `Branch.can_merge` is cached on the instance; committed `Branch.merge()` calls
 check it, but dry runs skip the validator. The API can enqueue a merge job
 before the job checks that validator. A sync may also create synthetic
 `ObjectChange` records attributed to the sync operator, so treating every
-record's user as an original branch author is not reliable. These observations
-do not establish enforcement or complete authorship. The optional compatibility
-tests exercise selected paths; they have not been run against the actual
-installation. A read-only management command can report counts for an existing
-ready branch in the NetBox database without running validators or creating
-databases. Its counts do not verify authorship or merge protection.
+record's user as an original branch author is not reliable. Five isolated
+merge-validator compatibility probes passed on the NetBox installation with
+Branching 1.2.5. They use mocks and do not establish protection in live web or
+job workers. An internal blocking foundation now registers a validator and
+an uncached pre-merge receiver, backed by an initially empty table in the
+existing NetBox database. No supported action creates blocks or binds branches.
+The receiver also blocks dry runs; its real-installation probes have not yet
+been run. Missing tables or database errors abort affected checks. Worker
+registration, concurrent binding and merges, branch deletion protection, and
+authorship remain unresolved, so this is not an operational safeguard. The
+authorship compatibility test has not been run on the installation. A
+read-only management command reported four unmerged records and two recorded
+user IDs on a test branch, without missing user IDs or username snapshots.
+These observations do not verify complete authorship or merge protection.
 
 ## Decisions still needed
 
@@ -303,9 +311,10 @@ records; cross-schema routing must still be verified.
 The standalone prototype models two sequential named approvals in memory; this
 is superseded by role-based routing. Priority and Normal/Emergency role
 calculations are not connected to an authorization or submission workflow.
-There is no inventory object linkage, API, branch integration, submission,
-approval, or merge action. Existing NetBox Branching merge interfaces are not
-blocked. No compliance or operational guarantees are made.
+There is no inventory object linkage, API, branch binding, submission,
+approval, or merge action. The internal merge-blocking hooks do not establish
+operational protection; no branches are blocked by default. No compliance or
+operational guarantees are made.
 
 ## Repository layout
 
