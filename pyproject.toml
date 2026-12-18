@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netbox-change-control"
+version = "0.1.0.dev0"
+description = "Change control for NetBox"
+readme = "README.md"
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: Django",
+    "Programming Language :: Python :: 3 :: Only",
+]
+
+[tool.setuptools.packages.find]
+include = ["netbox_change_control*"]
+
+[tool.setuptools.package-data]
+netbox_change_control = ["templates/netbox_change_control/*.html"]

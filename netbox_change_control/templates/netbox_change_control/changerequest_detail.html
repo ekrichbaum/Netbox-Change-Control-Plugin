@@ -1,0 +1,36 @@
+{% extends 'generic/_base.html' %}
+
+{% block title %}{{ change.ticket_number }}: {{ change.title }}{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <div class="alert alert-warning">Draft only. No branch is associated and no approvals or merges are available.</div>
+  {% if can_edit %}
+    <a class="btn btn-primary mb-3" href="{% url 'plugins:netbox_change_control:changerequest_edit' change.pk %}">Edit draft</a>
+  {% endif %}
+  <dl>
+    <dt>Requester</dt><dd>{{ change.requester_snapshot }}</dd>
+    <dt>Change type</dt><dd>{{ change.get_change_type_display }}</dd>
+    <dt>Impact / urgency / priority</dt><dd>{{ change.impact }} / {{ change.urgency }} / {{ change.priority }}</dd>
+    <dt>Description</dt><dd>{{ change.description|linebreaksbr }}</dd>
+    <dt>Business reason</dt><dd>{{ change.reason|linebreaksbr }}</dd>
+    <dt>Risk assessment</dt><dd>{{ change.risk_assessment|linebreaksbr }}</dd>
+    <dt>Pre-change testing</dt><dd>{{ change.pre_change_testing|linebreaksbr }}</dd>
+    <dt>Post-change testing</dt><dd>{{ change.post_change_testing|linebreaksbr }}</dd>
+    <dt>Test plan</dt><dd>{{ change.test_plan|linebreaksbr }}</dd>
+    <dt>Rollback plan</dt><dd>{{ change.rollback_plan|linebreaksbr }}</dd>
+    <dt>Verification plan</dt><dd>{{ change.verification_plan|linebreaksbr }}</dd>
+    <dt>Teams involved</dt><dd>{{ change.teams_involved|linebreaksbr }}</dd>
+    <dt>Notification requirements</dt><dd>{{ change.notification_requirements|linebreaksbr }}</dd>
+    <dt>External ticket</dt><dd>{{ change.external_ticket_id }} {{ change.external_ticket_url }}</dd>
+    <dt>Requested date</dt><dd>{{ change.requested_date|default:"Not specified" }}</dd>
+    <dt>Maintenance window</dt><dd>{{ change.window_start|default:"Not specified" }} - {{ change.window_end|default:"Not specified" }}</dd>
+  </dl>
+  <h2>Revision history</h2>
+  {% for revision in revisions %}
+    <details>
+      <summary>Revision {{ revision.number }} - {{ revision.actor_snapshot }} - {{ revision.created_at }}</summary>
+      <dl>{% for field, value in revision.plan.items %}<dt>{{ field }}</dt><dd>{{ value|default_if_none:""|linebreaksbr }}</dd>{% endfor %}</dl>
+    </details>
+  {% endfor %}
+</div>
+{% endblock %}

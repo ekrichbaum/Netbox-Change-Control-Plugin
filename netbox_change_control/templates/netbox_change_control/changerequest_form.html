@@ -1,0 +1,14 @@
+{% extends 'generic/_base.html' %}
+
+{% block title %}{% if change %}Edit {{ change.ticket_number }}{% else %}New change request draft{% endif %}{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <div class="alert alert-warning">Drafts cannot be submitted, approved, linked to branches, or merged yet.</div>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button class="btn btn-primary" type="submit">Save draft</button>
+    <a class="btn btn-outline-secondary" href="{% url 'plugins:netbox_change_control:changerequest_list' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

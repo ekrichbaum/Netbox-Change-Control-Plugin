@@ -1,0 +1,25 @@
+{% extends 'generic/_base.html' %}
+
+{% block title %}Change request drafts{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <div class="alert alert-warning">Drafts only. Branch association, approvals and merges are not available.</div>
+  {% if perms.netbox_change_control.add_changerequest %}
+    <a class="btn btn-primary mb-3" href="{% url 'plugins:netbox_change_control:changerequest_add' %}">Add draft</a>
+  {% endif %}
+  <table class="table">
+    <thead><tr><th>Ticket</th><th>Title</th><th>Type</th><th>Priority</th><th>Revision</th></tr></thead>
+    <tbody>
+      {% for change in changes %}
+        <tr>
+          <td><a href="{{ change.get_absolute_url }}">{{ change.ticket_number }}</a></td>
+          <td>{{ change.title }}</td><td>{{ change.get_change_type_display }}</td>
+          <td>{{ change.priority }}</td><td>{{ change.revision_number }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5">No drafts available.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
