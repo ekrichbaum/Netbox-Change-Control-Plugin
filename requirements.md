@@ -196,6 +196,15 @@ conflicts or that custom validation passed. Branch authorship, stable diff
 hashing, merge correlation, safe global governance storage, and transaction
 boundaries remain integration work to verify with a real installation.
 
+Source inspection of Branching 1.2.5 identifies specific limitations to test:
+`Branch.can_merge` is cached on the instance; committed `Branch.merge()` calls
+check it, but dry runs skip the validator. The API can enqueue a merge job
+before the job checks that validator. A sync may also create synthetic
+`ObjectChange` records attributed to the sync operator, so treating every
+record's user as an original branch author is not reliable. These observations
+do not establish enforcement or complete authorship. The optional compatibility
+probes exercise selected paths; they must be run against the actual installation.
+
 ## Decisions still needed
 
 - Implementation and enforcement details for role membership, standard-change
@@ -282,8 +291,9 @@ remain to be implemented and validated.
 The repository is pre-alpha and not ready for operational use. A draft-only UI
 persists change plans, preserved revisions, and creation/revision audit events;
 it calculates priority and enforces NetBox object permissions on its paths.
-These paths have only been tested with Django and NetBox stubs, not a NetBox
-installation. The governance models are global plain Django models rather than
+Installation and draft add/edit have also been manually exercised in NetBox;
+permissions, branching, and concurrency still need real integration validation.
+The governance models are global plain Django models rather than
 `NetBoxModel` subclasses because branch isolation is inappropriate for these
 records; cross-schema routing must still be verified.
 

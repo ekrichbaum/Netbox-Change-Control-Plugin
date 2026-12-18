@@ -1,0 +1,175 @@
+"""Compatibility probes for NetBox Branching, not merge protection."""
+
+import logging
+import uuid
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.apps import apps
+
+from django.contrib.auth import get_user_model
+from django.db import connections
+from django.test import RequestFactory, SimpleTestCase, TransactionTestCase
+from django.urls import reverse
+
+BRANCHING_INSTALLED = apps.is_installed('netbox_branching')
+if BRANCHING_INSTALLED:
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from dcim.models import Site
+    from netbox.context_managers import event_tracking
+    from netbox_branching.api.views import BranchViewSet
+    from netbox_branching.choices import BranchStatusChoices
+    from netbox_branching.forms import BranchMergeForm
+    from netbox_branching.jobs import MergeBranchJob
+    from netbox_branching.models import Branch
+    from netbox_branching.utilities import BranchActionIndicator, activate_branch
+
+
+@skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')
+class MergeValidatorCompatibilityTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        validators = patch.dict(Branch._preaction_validators, {'merge': set()})
+        validators.start()
+        self.addCleanup(validators.stop)
+        self.branch = Branch(name='Compatibility probe', status=BranchStatusChoices.READY)
+        self.calls = []
+
+        def deny(branch):
+            self.calls.append(branch)
+            return BranchActionIndicator(False, 'Blocked for compatibility test')
+
+        self.deny = deny
+        Branch.register_preaction_check(deny, 'merge')
+
+    def test_committed_direct_merge_and_job_invoke_validator(self):
+        with self.assertRaisesRegex(Exception, 'not permitted'):
+            self.branch.merge(user=None, commit=True)
+        self.assertEqual(self.calls, [self.branch])
+
+        branch = Branch(name='Job compatibility probe', status=BranchStatusChoices.READY)
+        job = SimpleNamespace(object=branch, user=None, data={})
+        runner = MergeBranchJob.__new__(MergeBranchJob)
+        runner.job = job
+        handler = logging.NullHandler()
+        logger = logging.getLogger('netbox_branching.branch.merge')
+        self.addCleanup(logger.removeHandler, handler)
+        with (
+            patch('netbox_branching.jobs.ListHandler', return_value=handler),
+            patch.object(Branch, 'get_unmerged_changes', return_value=object()),
+            patch.object(Branch, 'get_unsynced_changes') as unsynced,
+            patch.object(MergeBranchJob, '_snapshot_changes_summary', return_value={}),
+        ):
+            unsynced.return_value.exists.return_value = False
+            with self.assertRaisesRegex(Exception, 'not permitted'):
+                runner.run(commit=True)
+        self.assertEqual(self.calls, [self.branch, branch])
+
+    def test_api_enqueues_before_the_merge_validator_runs(self):
+        class Enqueued(Exception):
+            pass
+
+        request = APIRequestFactory().post('/merge/', {'commit': True}, format='json')
+        user = SimpleNamespace(is_authenticated=True, has_perm=lambda permission: True)
+        force_authenticate(request, user=user)
+        view = BranchViewSet.as_view({'post': 'merge'})
+        with (
+            patch.object(BranchViewSet, 'get_permissions', return_value=[]),
+            patch.object(BranchViewSet, 'get_object', return_value=self.branch),
+            patch.object(BranchViewSet, '_check_conflicts', return_value=None),
+            patch.object(MergeBranchJob, 'enqueue', side_effect=Enqueued) as enqueue,
+        ):
+            with self.assertRaises(Enqueued):
+                view(request, pk=1)
+        self.assertTrue(enqueue.call_args.kwargs['commit'])
+        self.assertEqual(self.calls, [])
+
+    def test_ui_form_disables_commit_when_validator_denies(self):
+        with patch('netbox_branching.forms.misc.get_conflicts_token', return_value=None):
+            form = BranchMergeForm(
+                self.branch, {'commit': 'on', 'merge_strategy': 'iterative'},
+                allow_commit=self.branch.can_merge,
+            )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertFalse(form.cleaned_data['commit'])
+
+    def test_dry_run_does_not_invoke_merge_validator(self):
+        class ChangesReached(Exception):
+            pass
+
+        with (
+            patch('netbox_branching.models.branches.pre_merge.send'),
+            patch.object(Branch, 'get_unmerged_changes', side_effect=ChangesReached),
+        ):
+            with self.assertRaises(ChangesReached):
+                self.branch.merge(user=None, commit=False)
+        self.assertEqual(self.calls, [])
+
+    def test_cached_permission_does_not_follow_later_policy_changes(self):
+        allowed = {'value': True}
+
+        def changing_validator(branch):
+            return BranchActionIndicator(allowed['value'])
+
+        Branch._preaction_validators['merge'].remove(self.deny)
+        Branch.register_preaction_check(changing_validator, 'merge')
+        self.assertTrue(self.branch.can_merge)
+        allowed['value'] = False
+        self.assertTrue(self.branch.can_merge)
+        fresh = Branch(name='Fresh compatibility probe', status=BranchStatusChoices.READY)
+        self.assertFalse(fresh.can_merge)
+
+
+@skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')
+class BranchAuthorshipCompatibilityTests(TransactionTestCase):
+    def test_sync_records_its_operator_as_a_branch_change_author(self):
+        user_model = get_user_model()
+        branch_author = user_model.objects.create_user(username='cc-branch-author')
+        main_author = user_model.objects.create_user(username='cc-main-author')
+        sync_operator = user_model.objects.create_user(username='cc-sync-operator')
+
+        def request_for(user):
+            request = RequestFactory().get(reverse('home'))
+            request.id = uuid.uuid4()
+            request.user = user
+            return request
+
+        with event_tracking(request_for(main_author)):
+            site = Site.objects.create(name='CC compatibility site', slug='cc-compatibility-site')
+
+        branch = Branch(name=f'cc-compatibility-{uuid.uuid4().hex[:12]}')
+        branch.save(provision=False)
+
+        def delete_test_branch():
+            connections[branch.connection_name].close()
+            existing = Branch.objects.filter(pk=branch.pk).first()
+            if existing is not None:
+                existing.delete()
+
+        self.addCleanup(delete_test_branch)
+        branch.provision(user=branch_author)
+        branch.refresh_from_db()
+
+        with activate_branch(branch), event_tracking(request_for(branch_author)):
+            branch_site = Site.objects.get(pk=site.pk)
+            branch_site.snapshot()
+            branch_site.description = 'Edited on the branch'
+            branch_site.save()
+
+        with event_tracking(request_for(main_author)):
+            site.snapshot()
+            site.name = 'CC compatibility site updated'
+            site.save()
+
+        with patch.dict(Branch._preaction_validators, {'sync': set()}):
+            branch.sync(user=sync_operator, commit=True)
+
+        changes = list(branch.get_unmerged_changes().values('user_id', 'user_name', 'message'))
+        self.assertTrue(any(change['user_id'] == branch_author.pk for change in changes))
+        self.assertTrue(any(
+            change['user_id'] == sync_operator.pk
+            and change['message'].startswith('Synced from main (originally by ')
+            for change in changes
+        ))

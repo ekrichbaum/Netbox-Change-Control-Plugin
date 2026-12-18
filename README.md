@@ -17,8 +17,9 @@ priority calculation. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
-The draft implementation has not been tested in NetBox or NetBox Branching.
-It does **not** provide an API, inventory links, branch creation or binding,
+Initial installation and draft creation/editing have been manually exercised in
+NetBox, but the plugin has not been validated with NetBox Branching. It does
+**not** provide an API, inventory links, branch creation or binding,
 submission, approvals, or merge controls. Existing NetBox Branching operations
 are not restricted. Do not rely on it for change management or compliance evidence.
 Approver eligibility, retention, access controls, evidence integrity, and
@@ -31,7 +32,7 @@ that any control is satisfied. Direct NetBox changes are not blocked.
 ## Installation
 
 **For a disposable test instance only.** This pre-alpha plugin has not been
-validated in NetBox and is not suitable for operational use. The following
+fully validated and is not suitable for operational use. The following
 steps assume a Linux installation at `/opt/netbox` targeting NetBox 4.7.7;
 adjust paths and service commands for your installation.
 
@@ -115,3 +116,26 @@ On the disposable installation described above, check that unauthorized users
 and users with constrained object permissions cannot view or edit excluded
 drafts. With NetBox Branching installed, also verify that drafts remain global
 when a branch is active. These checks do not establish merge safety.
+
+### Branching compatibility probes
+
+The optional probes target NetBox 4.7.7 and NetBox Branching 1.2.5. Run them
+only in a disposable, non-production installation with both plugins enabled:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py test \
+  netbox_change_control.tests.test_branching_compatibility
+```
+
+Django creates and destroys a test database. Confirm its configured test
+database is disposable, and that its PostgreSQL user can create the test
+database and schemas. The authorship probe provisions and deletes a branch
+inside that test database. Configure any required test services separately.
+The probes have not yet been run against a real NetBox installation.
+
+These are compatibility probes, **not** merge safeguards. They check a
+temporary validator's behavior at selected UI-form, API-enqueue, job, and
+direct-call paths, including known limitations of dry runs and cached
+indicators. The authorship probe checks how a sync records its operator.
+No actual job is queued by the API probe. Passing does not establish complete
+path coverage, enforce approvals, or protect any branch.
