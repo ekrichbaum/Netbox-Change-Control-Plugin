@@ -45,7 +45,11 @@ failures. The change request is `Draft`; this is not necessarily the branch's
 own status. Request-related changes must be staged in the branch, not directly
 in main. Both newly created and existing branches are intended to be eligible
 for protection; an existing branch whose history or dedication cannot be
-verified must fail closed. An informational reference alone is not binding.
+verified must fail closed. Existing branches require verifiable history from
+branch creation; administrator attestation alone is not sufficient. An
+independent history source is not currently integrated, so existing branches
+cannot yet satisfy this requirement through the plugin. An informational
+reference alone is not binding.
 
 ### 2. Validation and approval
 
@@ -322,6 +326,18 @@ For future authorship checks, treat every user recorded on a branch change,
 including sync operators, as a potential author. If completeness cannot be
 established, approval must fail closed; absence from recorded changes does not
 establish eligibility. This policy is not yet enforced by an approval workflow.
+The intended audit scope covers changes made through NetBox UI, API, and jobs.
+Privileged direct database and shell writes are outside this trust boundary.
+The plugin has not yet verified that all in-scope writes produce complete,
+durable attribution; unsupported or unattributed changes must fail closed.
+NetBox 4.7.7's `handle_changed_object` does not record a change when
+`current_request` is absent, and Branching 1.2.5 temporarily disconnects
+NetBox's change handlers during sync and migration jobs. Therefore, observing
+the normal change-log signal alone cannot establish complete job coverage.
+NetBox's asynchronous view and API jobs explicitly apply request processors,
+including event tracking, but the general `JobRunner` does not do so on behalf
+of every job. These paths need separate verification rather than a blanket
+assumption that all jobs are either attributed or unattributed.
 
 An eligible Standard change inherits authorization from an active, immutable,
 versioned pre-approved model; it does not fabricate a per-request approval.

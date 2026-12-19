@@ -19,6 +19,7 @@ BRANCHING_INSTALLED = apps.is_installed('netbox_branching')
 if BRANCHING_INSTALLED:
     from rest_framework.test import APIRequestFactory, force_authenticate
 
+    from core.signals import handle_changed_object
     from dcim.models import Site
     from netbox.context_managers import event_tracking
     from netbox_branching.api.views import BranchViewSet
@@ -172,6 +173,29 @@ class MergeValidatorCompatibilityTests(SimpleTestCase):
 
 @skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')
 class BranchAuthorshipProbeTests(SimpleTestCase):
+    def test_change_logging_requires_request_context(self):
+        object_change = Mock(has_changes=True)
+        instance = SimpleNamespace(to_objectchange=Mock(return_value=object_change))
+        instance._meta = SimpleNamespace(model_name='site')
+        user = SimpleNamespace(username='author')
+        request = SimpleNamespace(user=user, id=uuid.uuid4())
+        with (
+            patch('core.signals.current_request') as current_request,
+            patch('core.signals.events_queue'),
+            patch('core.signals.enqueue_event'),
+            patch('core.signals.model_inserts'),
+        ):
+            current_request.get.return_value = None
+            handle_changed_object(sender=object, instance=instance, created=True)
+            instance.to_objectchange.assert_not_called()
+            object_change.save.assert_not_called()
+
+            current_request.get.return_value = request
+            handle_changed_object(sender=object, instance=instance, created=True)
+            object_change.save.assert_called_once_with()
+            self.assertIs(object_change.user, user)
+            self.assertEqual(object_change.request_id, request.id)
+
     def test_sync_generated_record_uses_sync_operator(self):
         branch = Branch(name='Authorship probe')
         branch.__dict__['connection_name'] = 'sync_probe'

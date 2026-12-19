@@ -232,16 +232,18 @@ complete.
 
 ### Database-free sync authorship probe
 
-The following database-free probe exercises one sync-recording path with
-mocked writes. It does not create a database, edit a branch, or queue a job:
+The following database-free probes exercise change logging with and without a
+request context and one sync-recording path with mocked writes. They do not
+create a database, edit a branch, or queue a job:
 
 ```sh
 /opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py shell -c \
   'import sys, unittest; from netbox_change_control.tests.test_branching_compatibility import BranchAuthorshipProbeTests; r = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(BranchAuthorshipProbeTests)); sys.exit(not r.wasSuccessful())'
 ```
 
-It checks how a synthetic sync record is attributed in isolation; it does not
-establish complete authorship or verify a live sync.
+They check request attribution and how a synthetic sync record is attributed
+in isolation; they do not establish complete authorship or verify a live job
+or sync.
 
 ### Developer-only full compatibility tests
 
