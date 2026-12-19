@@ -160,8 +160,9 @@ branch where known test users have staged changes and compare the reported
 distinct user count with the known participants. Run while the branch is idle:
 the counts are not an atomic snapshot.
 
-The sync-message count is only a partial clue: sync can also create other
-synthetic records, and messages are not proof of origin. Missing history,
+The sync-message and recorded sync-event counts are only partial clues: sync
+can also create other synthetic records, messages are not proof of origin, and
+an interrupted sync may leave no event. Missing history,
 unlogged edits, deleted accounts, and renamed users can make attribution
 incomplete. The validator count reflects only the management-command process,
 not the configuration or behavior of web workers or job workers. Neither

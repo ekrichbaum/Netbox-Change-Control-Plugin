@@ -15,6 +15,7 @@ class Command(BaseCommand):
             raise CommandError('NetBox Branching must be installed and enabled.')
 
         from netbox_branching import __version__
+        from netbox_branching.choices import BranchEventTypeChoices
         from netbox_branching.models import Branch
 
         if __version__ != '1.2.5':
@@ -41,6 +42,7 @@ class Command(BaseCommand):
             get_user_model()._default_manager.using('default')
             .filter(pk__in=recorded_ids).values_list('pk', flat=True)
         )
+        sync_events = branch.events.using('default').filter(type=BranchEventTypeChoices.SYNCED).count()
         validators = Branch._preaction_validators['merge']
 
         self.stdout.write(f'NetBox Branching version: {__version__}')
@@ -51,6 +53,7 @@ class Command(BaseCommand):
         self.stdout.write(f'Records without a username snapshot: {counts["missing_username"]}')
         self.stdout.write(f'Recorded user IDs with no current account: {len(recorded_ids - existing_ids)}')
         self.stdout.write(f'Records matching the sync message prefix: {counts["possible_sync"]}')
+        self.stdout.write(f'Recorded successful sync events: {sync_events}')
         self.stdout.write(f'Merge validators registered in this process: {len(validators)}')
         self.stdout.write(
             'Original authorship and merge protection are NOT VERIFIED. '

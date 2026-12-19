@@ -19,8 +19,11 @@ class BranchInspectionTests(SimpleTestCase):
             'total': 4, 'missing_user': 1, 'missing_username': 1, 'possible_sync': 1,
         }
         self.changes.order_by.return_value.exclude.return_value.values_list.return_value.distinct.return_value = [10, 20]
+        self.events = Mock()
+        self.events.using.return_value.filter.return_value.count.return_value = 2
         self.branch = SimpleNamespace(
-            pk=7, status='ready', ready=True, get_unmerged_changes=Mock(return_value=self.changes)
+            pk=7, status='ready', ready=True, get_unmerged_changes=Mock(return_value=self.changes),
+            events=self.events,
         )
         self.validator = Mock()
 
@@ -36,9 +39,11 @@ class BranchInspectionTests(SimpleTestCase):
         package.__version__ = '1.2.5'
         models = ModuleType('netbox_branching.models')
         models.Branch = FakeBranch
+        choices = ModuleType('netbox_branching.choices')
+        choices.BranchEventTypeChoices = SimpleNamespace(SYNCED='synced')
         self.package = package
         self.modules = patch.dict(sys.modules, {
-            'netbox_branching': package, 'netbox_branching.models': models,
+            'netbox_branching': package, 'netbox_branching.models': models, 'netbox_branching.choices': choices,
         })
         self.modules.start()
         self.addCleanup(self.modules.stop)
@@ -65,11 +70,13 @@ class BranchInspectionTests(SimpleTestCase):
         self.assertIn('Distinct recorded user IDs: 2', text)
         self.assertIn('Recorded user IDs with no current account: 1', text)
         self.assertIn('Records matching the sync message prefix: 1', text)
+        self.assertIn('Recorded successful sync events: 2', text)
         self.assertIn('Merge validators registered in this process: 1', text)
         self.assertIn('NOT VERIFIED', text)
         self.validator.assert_not_called()
         self.branch_model.objects.using.assert_called_once_with('default')
         self.users._default_manager.using.assert_called_once_with('default')
+        self.events.using.return_value.filter.assert_called_once_with(type='synced')
 
     def test_rejects_non_ready_or_missing_branches(self):
         self.branch.ready = False
@@ -114,7 +121,14 @@ class BranchInspectionDatabaseTests(TestCase):
             user_name=F('first_name'),
             message=F('last_name'),
         )
-        branch = SimpleNamespace(pk=7, status='ready', ready=True, get_unmerged_changes=lambda: changes)
+        events = Mock()
+        events.using.return_value = users.annotate(
+            type=Case(
+                When(username='known', then=Value('provisioned')),
+                default=Value('synced'),
+            )
+        )
+        branch = SimpleNamespace(pk=7, status='ready', ready=True, get_unmerged_changes=lambda: changes, events=events)
 
         class FakeBranch:
             class DoesNotExist(Exception):
@@ -127,9 +141,13 @@ class BranchInspectionDatabaseTests(TestCase):
         package.__version__ = '1.2.5'
         models = ModuleType('netbox_branching.models')
         models.Branch = FakeBranch
+        choices = ModuleType('netbox_branching.choices')
+        choices.BranchEventTypeChoices = SimpleNamespace(SYNCED='synced')
         output = StringIO()
         with (
-            patch.dict(sys.modules, {'netbox_branching': package, 'netbox_branching.models': models}),
+            patch.dict(sys.modules, {
+                'netbox_branching': package, 'netbox_branching.models': models, 'netbox_branching.choices': choices,
+            }),
             patch('netbox_change_control.management.commands.inspect_change_control_branch.apps.is_installed',
                   return_value=True),
             CaptureQueriesContext(connection) as queries,
@@ -139,5 +157,6 @@ class BranchInspectionDatabaseTests(TestCase):
         self.assertIn('Records without a user ID: 1', output.getvalue())
         self.assertIn('Recorded user IDs with no current account: 1', output.getvalue())
         self.assertIn('Records matching the sync message prefix: 1', output.getvalue())
+        self.assertIn('Recorded successful sync events: 2', output.getvalue())
         self.assertTrue(queries.captured_queries)
         self.assertTrue(all(query['sql'].lstrip().upper().startswith('SELECT') for query in queries))
