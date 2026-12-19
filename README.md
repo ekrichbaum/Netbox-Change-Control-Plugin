@@ -190,7 +190,9 @@ pre-merge signal, even when a validator result was cached, and also blocks dry
 runs. It is not yet a safe branch-binding or approval mechanism: worker
 registration, concurrent binding and merging, branch deletion, and authorship
 remain unverified. A worker without the plugin or with stale code can bypass
-its hooks. No production branch should depend on this foundation.
+its hooks. Branching 1.2.5 also runs the pre-merge signal before changing the
+branch status, leaving a gap in which a concurrent block can be created after
+the signal has passed. No production branch should depend on this foundation.
 
 ### Process registration diagnostics
 
@@ -220,6 +222,19 @@ distinct workers were checked. Load balancers and queues may repeatedly select
 the same process. These are point-in-time samples, not proof that every web
 process or worker is protected, that a merge is safe, or that authorship is
 complete.
+
+### Database-free sync authorship probe
+
+The following database-free probe exercises one sync-recording path with
+mocked writes. It does not create a database, edit a branch, or queue a job:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py shell -c \
+  'import sys, unittest; from netbox_change_control.tests.test_branching_compatibility import BranchAuthorshipProbeTests; r = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(BranchAuthorshipProbeTests)); sys.exit(not r.wasSuccessful())'
+```
+
+It checks how a synthetic sync record is attributed in isolation; it does not
+establish complete authorship or verify a live sync.
 
 ### Developer-only full compatibility tests
 

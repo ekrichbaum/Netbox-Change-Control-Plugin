@@ -4,7 +4,7 @@ import logging
 import uuid
 from types import SimpleNamespace
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.apps import apps
 
@@ -168,6 +168,34 @@ class MergeValidatorCompatibilityTests(SimpleTestCase):
             with self.assertRaisesMessage(PermissionDenied, 'blocked from merging'):
                 runner.run(commit=True)
             self.assertEqual(changes.call_count, 1)
+
+
+@skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')
+class BranchAuthorshipProbeTests(SimpleTestCase):
+    def test_sync_generated_record_uses_sync_operator(self):
+        branch = Branch(name='Authorship probe')
+        branch.__dict__['connection_name'] = 'sync_probe'
+        sync_operator = SimpleNamespace(username='sync-operator')
+        model = SimpleNamespace(_meta=SimpleNamespace(verbose_name='site'))
+        changes = {
+            (1, 2): {
+                'content_type_id': 1,
+                'object_id': 2,
+                'object_repr': 'Test site',
+                'model_class': model,
+                'prechange_data': {'name': 'before'},
+                'postchange_data': {'name': 'after'},
+                'user_names': ['main-author'],
+            },
+        }
+        with patch('netbox_branching.models.branches.ObjectChange_') as object_change:
+            object_change._meta.get_field.return_value.max_length = 200
+            branch._flush_sync_buffer(changes, sync_operator, uuid.uuid4(), Mock())
+
+        created = object_change.objects.using.return_value.create.call_args.kwargs
+        self.assertIs(created['user'], sync_operator)
+        self.assertEqual(created['user_name'], 'sync-operator')
+        self.assertIn('main-author', created['message'])
 
 
 @skipUnless(BRANCHING_INSTALLED, 'NetBox Branching is required')

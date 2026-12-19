@@ -43,7 +43,9 @@ associated with the request.
 The plugin provisions or binds a dedicated branch and tracks provisioning
 failures. The change request is `Draft`; this is not necessarily the branch's
 own status. Request-related changes must be staged in the branch, not directly
-in main.
+in main. Both newly created and existing branches are intended to be eligible
+for protection; an existing branch whose history or dedication cannot be
+verified must fail closed. An informational reference alone is not binding.
 
 ### 2. Validation and approval
 
@@ -210,15 +212,40 @@ existing NetBox database. No supported action creates merge blocks. Drafts can
 reference an existing branch for information only; this does not protect it.
 The receiver also blocks dry runs; its probes simulate blocked branches and
 jobs in the management-command process. Missing tables or database errors
-abort affected checks. Worker registration, concurrent binding and merges,
-branch deletion protection, and authorship remain unresolved, so this is not
-an operational safeguard. A superuser-only web diagnostic and an on-demand
-job diagnostic can inspect hook registration and guard-table access in sampled
-processes, but cannot prove coverage of all workers or merge safety. The
+abort affected checks. In Branching 1.2.5, the pre-merge signal runs before the
+branch status is changed to merging, without an enclosing transaction covering
+both operations. A merge can pass that signal before a concurrent block is
+created, then continue after it is created. Locking only the binding operation
+cannot prevent this: merge and binding need a verified shared atomic exclusion
+mechanism before blocks can be enabled safely.
+
+Branch deletion protection and authorship also remain unresolved, so this is
+not an operational safeguard. A superuser-only web diagnostic and an on-demand
+job diagnostic passed in one sampled web process and one sampled worker, but
+cannot prove coverage of all workers or merge safety. Draft association,
+global visibility, and selected view, edit, and object-level restrictions were
+also manually exercised. These are point-in-time checks, not complete coverage. The
 authorship compatibility test has not been run on the installation. A
 read-only management command reported four unmerged records and two recorded
 user IDs on a test branch, without missing user IDs or username snapshots.
 These observations do not verify complete authorship or merge protection.
+
+The preferred deployment approach must leave unrelated branches independently
+mergeable through the UI; ordinary users do not require the Branching merge
+API. This access policy is not implemented or validated. Branching 1.2.5
+checks the merge permission in its UI and API, but
+its API uses a plain DRF `ModelViewSet` and the merge action checks
+`has_perm()` without explicitly restricting the branch queryset for the
+`merge` action. In NetBox 4.7.7's default configuration, the API's POST
+permission check uses the branch `add` permission, not the object-level
+`merge` permission. A constrained model-level `has_perm()` does not itself
+check an individual branch. Consequently, per-branch merge constraints
+alone are not a verified protection for the API path. The merge job also
+calls `Branch.merge()` without rechecking the initiating user's permissions.
+Pending jobs, privileged server-side calls, and superusers require separate
+controls. Permission changes alone do not close the concurrent
+merge-and-binding race; no permission changes have been made or validated for
+this purpose.
 
 ## Decisions still needed
 
