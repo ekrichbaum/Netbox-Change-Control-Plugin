@@ -318,6 +318,11 @@ invalidate affected approvals; later group membership changes alone do not.
 Rejection records the decision, prevents approval, and returns the request for
 revision without discarding previous decisions.
 
+For future authorship checks, treat every user recorded on a branch change,
+including sync operators, as a potential author. If completeness cannot be
+established, approval must fail closed; absence from recorded changes does not
+establish eligibility. This policy is not yet enforced by an approval workflow.
+
 An eligible Standard change inherits authorization from an active, immutable,
 versioned pre-approved model; it does not fabricate a per-request approval.
 It must be P3 or P4, low risk, repeatable, within the model's scope and

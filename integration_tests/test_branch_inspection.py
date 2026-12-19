@@ -88,6 +88,21 @@ class BranchInspectionTests(SimpleTestCase):
         with self.assertRaisesMessage(CommandError, 'Branch not found'):
             call_command('inspect_change_control_branch', '99', stdout=StringIO())
 
+    def test_candidate_check_reports_observation_not_eligibility(self):
+        self.users._default_manager.using.return_value.filter.return_value.exists.return_value = True
+        for user_id, expected in ((10, 'observed'), (30, 'not observed')):
+            with self.subTest(user_id=user_id):
+                output = StringIO()
+                call_command('inspect_change_control_branch', '7', '--candidate-user-id', str(user_id), stdout=output)
+                self.assertIn(f'Candidate in recorded changes: {expected}; approval eligibility is NOT VERIFIED',
+                              output.getvalue())
+
+    def test_rejects_unknown_candidate(self):
+        self.users._default_manager.using.return_value.filter.return_value.exists.return_value = False
+        with self.assertRaisesMessage(CommandError, 'Candidate user not found'):
+            call_command('inspect_change_control_branch', '7', '--candidate-user-id', '99', stdout=StringIO())
+        self.branch.get_unmerged_changes.assert_not_called()
+
     def test_rejects_unverified_branching_version(self):
         self.package.__version__ = '9.0.0'
         with self.assertRaisesMessage(CommandError, 'NetBox Branching 1.2.5 only'):
@@ -152,11 +167,12 @@ class BranchInspectionDatabaseTests(TestCase):
                   return_value=True),
             CaptureQueriesContext(connection) as queries,
         ):
-            call_command('inspect_change_control_branch', '7', stdout=output)
+            call_command('inspect_change_control_branch', '7', '--candidate-user-id', str(known.pk), stdout=output)
         self.assertIn('Unmerged change records: 3', output.getvalue())
         self.assertIn('Records without a user ID: 1', output.getvalue())
         self.assertIn('Recorded user IDs with no current account: 1', output.getvalue())
         self.assertIn('Records matching the sync message prefix: 1', output.getvalue())
         self.assertIn('Recorded successful sync events: 2', output.getvalue())
+        self.assertIn('Candidate in recorded changes: observed; approval eligibility is NOT VERIFIED', output.getvalue())
         self.assertTrue(queries.captured_queries)
         self.assertTrue(all(query['sql'].lstrip().upper().startswith('SELECT') for query in queries))

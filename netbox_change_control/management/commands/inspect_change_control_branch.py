@@ -9,6 +9,10 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('branch_id', type=int, help='ID of the disposable branch to inspect')
+        parser.add_argument(
+            '--candidate-user-id', type=int,
+            help='Optionally check whether this existing user appears in the recorded changes',
+        )
 
     def handle(self, *args, **options):
         if not apps.is_installed('netbox_branching'):
@@ -27,6 +31,11 @@ class Command(BaseCommand):
         if not branch.ready:
             raise CommandError('Branch must be Ready; no changes have been inspected.')
 
+        users = get_user_model()._default_manager.using('default')
+        candidate_id = options['candidate_user_id']
+        if candidate_id is not None and (candidate_id < 1 or not users.filter(pk=candidate_id).exists()):
+            raise CommandError('Candidate user not found.')
+
         changes = branch.get_unmerged_changes()
         counts = changes.aggregate(
             total=Count('pk'),
@@ -39,8 +48,7 @@ class Command(BaseCommand):
             .values_list('user_id', flat=True).distinct()
         )
         existing_ids = set(
-            get_user_model()._default_manager.using('default')
-            .filter(pk__in=recorded_ids).values_list('pk', flat=True)
+            users.filter(pk__in=recorded_ids).values_list('pk', flat=True)
         )
         sync_events = branch.events.using('default').filter(type=BranchEventTypeChoices.SYNCED).count()
         validators = Branch._preaction_validators['merge']
@@ -54,6 +62,9 @@ class Command(BaseCommand):
         self.stdout.write(f'Recorded user IDs with no current account: {len(recorded_ids - existing_ids)}')
         self.stdout.write(f'Records matching the sync message prefix: {counts["possible_sync"]}')
         self.stdout.write(f'Recorded successful sync events: {sync_events}')
+        if candidate_id is not None:
+            result = 'observed' if candidate_id in recorded_ids else 'not observed'
+            self.stdout.write(f'Candidate in recorded changes: {result}; approval eligibility is NOT VERIFIED')
         self.stdout.write(f'Merge validators registered in this process: {len(validators)}')
         self.stdout.write(
             'Original authorship and merge protection are NOT VERIFIED. '

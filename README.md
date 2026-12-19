@@ -154,11 +154,17 @@ branch using its numeric ID:
 
 The branch must be **Ready**. The command reads the existing NetBox database
 and branch schema; it does not create a database, edit the branch, invoke merge
-validators, or perform a merge. It reports counts only, without usernames,
-object details, or change contents. For a useful authorship check, use a test
-branch where known test users have staged changes and compare the reported
-distinct user count with the known participants. Run while the branch is idle:
-the counts are not an atomic snapshot.
+validators, or perform a merge. It reports counts and, optionally, whether a
+user ID appears, without usernames, object details, or change contents. For a
+useful authorship check, use a test branch where known test users have staged
+changes and compare the reported distinct user count with the known
+participants. Run while the branch is idle: the counts are not an atomic
+snapshot.
+
+To check a specific existing user without displaying names, append
+`--candidate-user-id <user-id>`. An observed user includes any sync operator
+recorded on a change; a user who is not observed is **not** thereby eligible
+to approve. Complete authorship remains unverified.
 
 The sync-message and recorded sync-event counts are only partial clues: sync
 can also create other synthetic records, messages are not proof of origin, and
