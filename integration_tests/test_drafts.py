@@ -15,7 +15,7 @@ from netbox_change_control.forms import ChangeRequestForm
 from netbox_change_control.models import (
     AuditEvent, BranchMergeBlock, BranchReference, ChangeRequest, ChangeRevision,
 )
-from netbox_change_control.services import InvalidBranch, StaleRevision, save_draft
+from netbox_change_control.services import InvalidBranch, InvalidImplementer, StaleRevision, save_draft
 from utilities.querysets import RestrictedQuerySet
 
 
@@ -165,6 +165,189 @@ class DraftTests(TestCase):
         self.assertEqual(change.revisions.get(number=1).plan['method_of_procedure'], '1. Back up configuration.')
         self.assertEqual(change.revisions.get(number=2).plan['method_of_procedure'], '1. Back up and verify.')
         self.assertIn('method_of_procedure', change.audit_events.last().details['changed_fields'])
+
+    def test_security_assessment_is_revisioned_and_used_for_normal_preview(self):
+        self.client.force_login(self.user)
+        add_url = reverse('plugins:netbox_change_control:changerequest_add')
+        self.assertEqual(self.client.post(add_url, self.data).status_code, 302)
+        change = ChangeRequest.objects.get()
+        self.assertIsNone(change.security_relevant)
+        self.assertIsNone(change.revisions.get(number=1).plan['security_relevant'])
+        detail = self.client.get(change.get_absolute_url())
+        self.assertContains(detail, 'Assess security relevance to preview the policy roles.')
+        self.assertIsNone(detail.context['preview_roles'])
+
+        edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+        self.assertEqual(self.client.post(edit_url, {
+            **self.data, 'security_relevant': 'True', 'revision_number': 1,
+        }).status_code, 302)
+        change.refresh_from_db()
+        self.assertIs(change.security_relevant, True)
+        self.assertIs(change.revisions.get(number=2).plan['security_relevant'], True)
+        self.assertIsNone(change.revisions.get(number=1).plan['security_relevant'])
+        self.assertIn('security_relevant', change.audit_events.last().details['changed_fields'])
+        detail = self.client.get(change.get_absolute_url())
+        self.assertEqual(detail.context['preview_roles'], ('PEER', 'SECURITY', 'CAB'))
+        self.assertContains(detail, 'Informational only.')
+        self.assertContains(detail, 'Proposed review order:')
+
+        self.assertEqual(self.client.post(edit_url, {
+            **self.data, 'security_relevant': 'False', 'revision_number': 2,
+        }).status_code, 302)
+        change.refresh_from_db()
+        self.assertIs(change.security_relevant, False)
+        self.assertIs(change.revisions.get(number=3).plan['security_relevant'], False)
+        self.assertEqual(self.client.get(change.get_absolute_url()).context['preview_roles'], ('PEER', 'CAB'))
+        form = self.client.get(edit_url).context['form']
+        self.assertEqual(form['security_relevant'].value(), False)
+
+    def test_emergency_and_standard_previews_and_invalid_assessment(self):
+        self.client.force_login(self.user)
+        change = save_draft(actor=self.user, data=self.cleaned(
+            change_type='emergency', security_relevant='True',
+        ))
+        detail = self.client.get(change.get_absolute_url())
+        self.assertEqual(set(detail.context['preview_roles']), {'CAB', 'MANAGEMENT', 'SECURITY'})
+        self.assertContains(detail, 'Proposed concurrent roles')
+        self.assertContains(detail, 'emergency classification requires separate authorization')
+
+        change = save_draft(
+            actor=self.user, data=self.cleaned(change_type='standard', security_relevant='True'),
+            pk=change.pk, expected_revision=1,
+        )
+        detail = self.client.get(change.get_absolute_url())
+        self.assertIsNone(detail.context['preview_roles'])
+        self.assertContains(detail, 'eligibility has not been evaluated')
+        form = ChangeRequestForm(data={**self.data, 'security_relevant': 'invalid'}, user=self.user)
+        self.assertFalse(form.is_valid())
+        self.assertIn('security_relevant', form.errors)
+
+    def test_partial_draft_plan_checks_are_read_only(self):
+        self.client.force_login(self.user)
+        change = save_draft(actor=self.user, data=self.cleaned(test_plan='   '))
+        detail = self.client.get(change.get_absolute_url())
+        self.assertContains(detail, 'Test plan')
+        self.assertContains(detail, 'Rollback plan')
+        self.assertContains(detail, 'Security relevance assessment')
+        self.assertContains(detail, 'not a preflight check or submission decision')
+        self.assertEqual(detail.context['missing_plan_items'], [
+            'Test plan', 'Rollback plan', 'Security relevance assessment',
+        ])
+
+        change = save_draft(
+            actor=self.user,
+            data=self.cleaned(test_plan='Verify connectivity', security_relevant='False'),
+            pk=change.pk, expected_revision=1,
+        )
+        self.assertEqual(
+            self.client.get(change.get_absolute_url()).context['missing_plan_items'],
+            ['Rollback plan'],
+        )
+        change = save_draft(
+            actor=self.user,
+            data=self.cleaned(test_plan='Verify connectivity', rollback_plan='Restore config', security_relevant='False'),
+            pk=change.pk, expected_revision=2,
+        )
+        revisions = ChangeRevision.objects.count()
+        events = AuditEvent.objects.count()
+        detail = self.client.get(change.get_absolute_url())
+        self.assertEqual(detail.context['missing_plan_items'], [])
+        self.assertContains(detail, 'The checked plan information is present.')
+        self.assertContains(detail, 'Branch readiness, conflicts, authorship, and merge protection')
+        self.assertContains(detail, 'Submission is not available.')
+        self.assertEqual(ChangeRevision.objects.count(), revisions)
+        self.assertEqual(AuditEvent.objects.count(), events)
+
+    def test_implementer_is_revisioned_and_requires_an_active_account(self):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='auth', codename='view_user',
+        ))
+        implementer = get_user_model().objects.create_user(username='implementer')
+        inactive = get_user_model().objects.create_user(username='inactive', is_active=False)
+        self.client.force_login(self.user)
+        add_url = reverse('plugins:netbox_change_control:changerequest_add')
+        response = self.client.post(add_url, {**self.data, 'implementer': implementer.pk})
+        self.assertEqual(response.status_code, 302)
+        change = ChangeRequest.objects.get()
+        self.assertEqual(change.implementer_id, implementer.pk)
+        self.assertEqual(change.revisions.get(number=1).plan['implementer'], {
+            'id': implementer.pk, 'name': 'implementer',
+        })
+        self.assertContains(self.client.get(change.get_absolute_url()), 'implementer')
+        with self.assertRaises(ProtectedError):
+            implementer.delete()
+
+        selected_data = self.cleaned(implementer=implementer.pk)
+        implementer.is_active = False
+        implementer.save(update_fields=['is_active'])
+        other_change = save_draft(actor=self.user, data=self.cleaned(title='Another draft'))
+        with self.assertRaisesMessage(InvalidImplementer, 'must be active'):
+            save_draft(actor=self.user, data=selected_data, pk=other_change.pk, expected_revision=1)
+        implementer.is_active = True
+        implementer.save(update_fields=['is_active'])
+
+        edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+        response = self.client.post(edit_url, {
+            **self.data, 'implementer': inactive.pk, 'revision_number': 1,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('implementer', response.context['form'].errors)
+        change.refresh_from_db()
+        self.assertEqual(change.implementer_id, implementer.pk)
+
+        implementer.username = 'renamed'
+        implementer.is_active = False
+        implementer.save()
+        response = self.client.post(edit_url, {
+            **self.data, 'title': 'Updated', 'implementer': implementer.pk, 'revision_number': 1,
+        })
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.revisions.get(number=2).plan['implementer']['name'], 'implementer')
+        response = self.client.post(edit_url, {
+            **self.data, 'title': 'Updated', 'implementer': '', 'revision_number': 2,
+        })
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        self.assertIsNone(change.implementer_id)
+        self.assertIsNone(change.revisions.get(number=3).plan['implementer'])
+        self.assertIn('implementer', change.audit_events.last().details['changed_fields'])
+        implementer.delete()
+        self.assertEqual(change.revisions.get(number=1).plan['implementer']['name'], 'implementer')
+
+    def test_implementer_visibility_restricts_selection_and_history(self):
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label='auth', codename='view_user',
+        ))
+        hidden = get_user_model().objects.create_user(username='hidden-implementer')
+        alternative = get_user_model().objects.create_user(username='alternative')
+        change = save_draft(actor=self.user, data=self.cleaned(implementer=hidden.pk))
+        original_restrict = RestrictedQuerySet.restrict
+
+        def restrict_users(queryset, user, action='view'):
+            queryset = original_restrict(queryset, user, action)
+            return queryset.exclude(pk=hidden.pk) if queryset.model is get_user_model() else queryset
+
+        self.client.force_login(self.user)
+        with patch.object(RestrictedQuerySet, 'restrict', restrict_users):
+            detail = self.client.get(change.get_absolute_url())
+            self.assertContains(detail, 'Restricted user')
+            self.assertNotContains(detail, 'hidden-implementer')
+            edit_url = reverse('plugins:netbox_change_control:changerequest_edit', args=[change.pk])
+            self.assertNotContains(self.client.get(edit_url), 'hidden-implementer')
+            response = self.client.post(edit_url, {
+                **self.data, 'title': 'Safe edit', 'implementer': alternative.pk, 'revision_number': 1,
+            })
+            self.assertEqual(response.status_code, 302)
+            change.refresh_from_db()
+            self.assertEqual(change.implementer_id, hidden.pk)
+            data = self.cleaned()
+            data['implementer'] = alternative
+            with self.assertRaises(InvalidImplementer):
+                save_draft(actor=self.user, data=data, pk=change.pk, expected_revision=2)
+            data['implementer'] = hidden
+            with self.assertRaises(InvalidImplementer):
+                save_draft(actor=self.user, data=data)
 
     def grant_branch_permissions(self, user):
         user.user_permissions.add(*Permission.objects.filter(
@@ -329,6 +512,64 @@ class MethodOfProcedureMigrationTests(TransactionTestCase):
         )
         executor = MigrationExecutor(connection)
         executor.migrate([('netbox_change_control', '0004_branch_reference')])
-        change = ChangeRequest.objects.get(pk=old_change.pk)
+        new_apps = executor.loader.project_state([('netbox_change_control', '0004_branch_reference')]).apps
+        change = new_apps.get_model('netbox_change_control', 'ChangeRequest').objects.get(pk=old_change.pk)
         self.assertIsNone(change.branch_link_id)
         self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft'})
+
+    def test_existing_drafts_remain_unassessed_after_security_migration(self):
+        def restore_migrations():
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0004_branch_reference')])
+        old_apps = executor.loader.project_state([('netbox_change_control', '0004_branch_reference')]).apps
+        user = old_apps.get_model('auth', 'User').objects.create(username='existing')
+        old_change = old_apps.get_model('netbox_change_control', 'ChangeRequest').objects.create(
+            title='Existing draft', impact='low', urgency='low', priority='P4',
+            requester_id=user.pk, requester_snapshot='existing',
+        )
+        old_apps.get_model('netbox_change_control', 'ChangeRevision').objects.create(
+            change_request_id=old_change.pk, number=1, actor_id=user.pk,
+            actor_snapshot='existing', plan={'title': 'Existing draft'},
+        )
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0005_changerequest_security_relevant')])
+        new_apps = executor.loader.project_state([
+            ('netbox_change_control', '0005_changerequest_security_relevant')
+        ]).apps
+        change = new_apps.get_model('netbox_change_control', 'ChangeRequest').objects.get(pk=old_change.pk)
+        self.assertIsNone(change.security_relevant)
+        self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft'})
+
+    def test_existing_drafts_remain_unassigned_after_implementer_migration(self):
+        def restore_migrations():
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+        self.addCleanup(restore_migrations)
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0005_changerequest_security_relevant')])
+        old_apps = executor.loader.project_state([
+            ('netbox_change_control', '0005_changerequest_security_relevant')
+        ]).apps
+        user = old_apps.get_model('auth', 'User').objects.create(username='existing')
+        old_change = old_apps.get_model('netbox_change_control', 'ChangeRequest').objects.create(
+            title='Existing draft', impact='low', urgency='low', priority='P4',
+            requester_id=user.pk, requester_snapshot='existing', security_relevant=False,
+        )
+        old_apps.get_model('netbox_change_control', 'ChangeRevision').objects.create(
+            change_request_id=old_change.pk, number=1, actor_id=user.pk,
+            actor_snapshot='existing', plan={'title': 'Existing draft', 'security_relevant': False},
+        )
+        executor = MigrationExecutor(connection)
+        executor.migrate([('netbox_change_control', '0006_changerequest_implementer_and_more')])
+        new_apps = executor.loader.project_state([
+            ('netbox_change_control', '0006_changerequest_implementer_and_more')
+        ]).apps
+        change = new_apps.get_model('netbox_change_control', 'ChangeRequest').objects.get(pk=old_change.pk)
+        self.assertIsNone(change.implementer_id)
+        self.assertEqual(change.implementer_snapshot, '')
+        self.assertEqual(change.revisions.get().plan, {'title': 'Existing draft', 'security_relevant': False})

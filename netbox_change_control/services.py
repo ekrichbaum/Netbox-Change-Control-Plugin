@@ -1,8 +1,10 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from netbox_branching.models import Branch
 
+from .access import visible_users
 from .forms import PLAN_FIELDS
 from .models import AuditEvent, BranchReference, ChangeRequest, ChangeRevision
 from .policy import calculate_priority
@@ -16,11 +18,19 @@ class InvalidBranch(ValidationError):
     pass
 
 
+class InvalidImplementer(ValidationError):
+    pass
+
+
 def _plan(change):
     reference = change.branch_link if change.branch_link_id else None
     return {
         **{field: getattr(change, field) for field in PLAN_FIELDS},
         'priority': change.priority,
+        'implementer': (
+            {'id': change.implementer_id, 'name': change.implementer_snapshot}
+            if change.implementer_id else None
+        ),
         'branch': (
             {'id': reference.branch_id, 'name': reference.name_snapshot} if reference else None
         ),
@@ -48,6 +58,31 @@ def save_draft(*, actor, data, pk=None, expected_revision=None):
             if expected_revision != change.revision_number:
                 raise StaleRevision('This draft changed since you opened it. Reload and try again.')
             previous = _plan(change)
+
+        selected_user = data.get('implementer')
+        if selected_user is not None and (
+            not isinstance(selected_user, get_user_model()) or selected_user.pk is None
+        ):
+            raise InvalidImplementer('Select a valid implementer.')
+        current_user_id = change.implementer_id
+        selected_user_id = (
+            selected_user.pk if selected_user is not None
+            else current_user_id if 'implementer' not in data else None
+        )
+        if selected_user_id != current_user_id:
+            user_ids = [value for value in (current_user_id, selected_user_id) if value is not None]
+            permitted_users = {
+                user.pk: user for user in
+                visible_users(actor).filter(pk__in=user_ids).order_by('pk').select_for_update()
+            }
+            if any(user_id not in permitted_users for user_id in user_ids):
+                raise InvalidImplementer('You must be able to view the selected and current implementers.')
+            if selected_user_id is not None:
+                selected_user = permitted_users[selected_user_id]
+                if not selected_user.is_active:
+                    raise InvalidImplementer('The selected implementer must be active.')
+            change.implementer = selected_user
+            change.implementer_snapshot = selected_user.get_username() if selected_user else ''
 
         reference = change.branch_link if change.branch_link_id else None
         selected = data['branch'] if 'branch' in data else (reference.branch if reference else None)

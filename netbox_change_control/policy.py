@@ -3,6 +3,7 @@
 These rules do not authorize approvals or perform workflow transitions.
 """
 
+from collections.abc import Collection
 from enum import StrEnum
 
 
@@ -31,6 +32,11 @@ class ApprovalRole(StrEnum):
     CAB = 'CAB'
     SECURITY = 'SECURITY'
     MANAGEMENT = 'MANAGEMENT'
+
+
+class AuthorshipDecision(StrEnum):
+    EXCLUDED = 'excluded'
+    UNVERIFIED = 'unverified'
 
 
 _PRIORITIES = {
@@ -67,6 +73,23 @@ _EMERGENCY_ROLES = {
 def calculate_priority(impact: Impact, urgency: Urgency) -> Priority:
     """Derive priority without inferring change type or risk."""
     return _PRIORITIES[Impact(impact)][_URGENCY_INDEX[Urgency(urgency)]]
+
+
+def assess_authorship(
+    candidate_id: int,
+    recorded_author_ids: Collection[int | None],
+) -> AuthorshipDecision:
+    """Exclude recorded authors without claiming complete history or approval authority."""
+    if type(candidate_id) is not int or candidate_id < 1:
+        raise ValueError('candidate ID must be a positive integer')
+    if any(
+        user_id is not None and (type(user_id) is not int or user_id < 1)
+        for user_id in recorded_author_ids
+    ):
+        raise ValueError('recorded user IDs must be positive integers or None')
+    if candidate_id in recorded_author_ids:
+        return AuthorshipDecision.EXCLUDED
+    return AuthorshipDecision.UNVERIFIED
 
 
 def normal_approval_roles(

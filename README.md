@@ -13,7 +13,10 @@ changes outside a request remain allowed.
 
 The plugin provides a draft-only UI, including a Method of Procedure (MOP)
 field, informational links to existing branches, persistent draft revisions,
-creation and revision audit events, and priority calculation. It also contains an older
+an optional implementer, creation and revision audit events, priority calculation, and an informational
+approval-role preview after security relevance is assessed. Draft details show
+partial plan checks for test and rollback plans and security relevance; these
+do not establish submission readiness. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
@@ -101,11 +104,18 @@ service interruption and use the deployment-specific procedure for container
 installations. If the script was run before enabling the plugin, rerun it after
 the configuration change so the plugin's migration is applied.
 
+Existing drafts are left with security relevance unassessed when the new
+assessment migration is applied and with no assigned implementer after the
+implementer migration; existing revision snapshots are unchanged.
+
 ### 4. Grant access and verify
 
 Grant users the `view`, `add`, and `change` permissions for change request
 drafts as appropriate. To select or change a branch reference, they also need
 NetBox Branching `view` and `change` permissions for the relevant branches.
+To assign an implementer, they need permission to view the user. Only active
+users may be newly assigned. Existing assignments can be retained if the user
+later becomes inactive; assignment grants no additional permissions.
 In NetBox, open **Plugins > Change Control > Change request drafts**, create a
 draft, and optionally select an existing Ready branch. Confirm the association
 and revision history are recorded. See the manual validation checks below
@@ -164,7 +174,8 @@ snapshot.
 To check a specific existing user without displaying names, append
 `--candidate-user-id <user-id>`. An observed user includes any sync operator
 recorded on a change; a user who is not observed is **not** thereby eligible
-to approve. Complete authorship remains unverified.
+to approve. The inspection reports an observed user as excluded and any other
+user as unverified. Complete authorship remains unverified.
 
 The sync-message and recorded sync-event counts are only partial clues: sync
 can also create other synthetic records, messages are not proof of origin, and

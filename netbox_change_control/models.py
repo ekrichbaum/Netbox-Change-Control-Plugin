@@ -22,6 +22,10 @@ class ChangeRequest(models.Model):
     impact = models.CharField(max_length=10, choices=[(x.value, x.name.title()) for x in Impact])
     urgency = models.CharField(max_length=10, choices=[(x.value, x.name.title()) for x in Urgency])
     priority = models.CharField(max_length=2, choices=[(x.value, x.value) for x in Priority])
+    security_relevant = models.BooleanField(
+        'Security relevance', null=True, blank=True,
+        help_text='Explicitly assess whether this change is security-relevant.',
+    )
     risk_assessment = models.TextField(blank=True)
     method_of_procedure = models.TextField('Method of Procedure (MOP)', blank=True)
     pre_change_testing = models.TextField(blank=True)
@@ -40,6 +44,10 @@ class ChangeRequest(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+'
     )
     requester_snapshot = models.CharField(max_length=255)
+    implementer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', null=True, blank=True,
+    )
+    implementer_snapshot = models.CharField(max_length=255, blank=True)
     branch_link = models.OneToOneField(
         'BranchReference', on_delete=models.PROTECT, null=True, blank=True, related_name='+'
     )

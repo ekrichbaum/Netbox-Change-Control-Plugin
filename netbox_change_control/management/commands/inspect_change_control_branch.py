@@ -3,6 +3,8 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Count, Q
 
+from netbox_change_control.policy import assess_authorship
+
 
 class Command(BaseCommand):
     help = 'Read-only inspection of a ready NetBox Branching 1.2.5 branch.'
@@ -65,6 +67,8 @@ class Command(BaseCommand):
         if candidate_id is not None:
             result = 'observed' if candidate_id in recorded_ids else 'not observed'
             self.stdout.write(f'Candidate in recorded changes: {result}; approval eligibility is NOT VERIFIED')
+            decision = assess_authorship(candidate_id, recorded_ids)
+            self.stdout.write(f'Authorship policy result: {decision.value}; approval eligibility is NOT VERIFIED')
         self.stdout.write(f'Merge validators registered in this process: {len(validators)}')
         self.stdout.write(
             'Original authorship and merge protection are NOT VERIFIED. '

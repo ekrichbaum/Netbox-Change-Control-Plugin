@@ -120,6 +120,7 @@ or exemption design.
 | `change_type` | Standard, Normal, or Emergency. |
 | `status` | Draft, Pending Review, Approved, Scheduled, In Progress, Completed, Failed, Rolled Back, or Cancelled. |
 | `impact`, `urgency`, `priority` | Impact: Low/Medium/High; urgency: Low/Medium/High/Critical; priority: calculated P1–P4 using an agreed matrix. |
+| `security_relevant` | Explicit security-relevance assessment; unassessed drafts remain distinct from a negative assessment. |
 | `risk_assessment` | Assessment of the change's risks. |
 | `method_of_procedure` | Steps for implementing the change; optional while the request is a draft. |
 | `pre_change_testing`, `post_change_testing` | Tests to perform before and after implementation, respectively. |
@@ -326,6 +327,10 @@ For future authorship checks, treat every user recorded on a branch change,
 including sync operators, as a potential author. If completeness cannot be
 established, approval must fail closed; absence from recorded changes does not
 establish eligibility. This policy is not yet enforced by an approval workflow.
+A standalone authorship decision can exclude observed users but cannot clear
+an unobserved user or authorize an approval. No current evidence source can
+verify complete history; administrator attestation alone is insufficient.
+The read-only inspection always treats history as unverified.
 The intended audit scope covers changes made through NetBox UI, API, and jobs.
 Privileged direct database and shell writes are outside this trust boundary.
 The plugin has not yet verified that all in-scope writes produce complete,
@@ -338,6 +343,11 @@ NetBox's asynchronous view and API jobs explicitly apply request processors,
 including event tracking, but the general `JobRunner` does not do so on behalf
 of every job. These paths need separate verification rather than a blanket
 assumption that all jobs are either attributed or unattributed.
+Only individually verified job types may eventually be accepted for protected
+branches; other or unidentified job activity must fail closed for approval.
+NetBox job records can be associated with an arbitrary object or no object, so
+their presence or absence alone does not establish which branch a job changed.
+No job type is currently verified for this workflow.
 
 An eligible Standard change inherits authorization from an active, immutable,
 versioned pre-approved model; it does not fabricate a per-request approval.
@@ -354,7 +364,20 @@ remain to be implemented and validated.
 The repository is pre-alpha and not ready for operational use. A draft-only UI
 persists change plans, informational existing-branch references, preserved
 revisions, and creation/revision audit events;
-it calculates priority and enforces NetBox object permissions on its paths.
+it calculates priority, previews Normal and Emergency approval roles after an
+explicit security assessment, and enforces NetBox object permissions on its paths.
+The preview does not authorize approvals, assess Standard model eligibility, or
+approve Emergency classification. Existing drafts remain unassessed after the
+assessment migration; historical revision snapshots are unchanged.
+Drafts may optionally assign a visible active user as implementer; changing or
+removing an assignment requires permission to view the current user as well.
+Existing inactive assignments can be retained. The current user reference is
+protected from deletion and revisions preserve an identity snapshot. Viewing
+an assignment or snapshot is subject to user visibility. Assignment grants no
+permissions and does not establish approval eligibility.
+Draft details also identify missing test and rollback plans and security
+assessment. These partial checks do not establish submission readiness or
+verify branch readiness, conflicts, authorship, or merge protection.
 Installation and draft add/edit have also been manually exercised in NetBox;
 permissions, branching, and concurrency still need real integration validation.
 The governance models are global plain Django models rather than

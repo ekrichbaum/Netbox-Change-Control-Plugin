@@ -96,6 +96,9 @@ class BranchInspectionTests(SimpleTestCase):
                 call_command('inspect_change_control_branch', '7', '--candidate-user-id', str(user_id), stdout=output)
                 self.assertIn(f'Candidate in recorded changes: {expected}; approval eligibility is NOT VERIFIED',
                               output.getvalue())
+                decision = 'excluded' if user_id == 10 else 'unverified'
+                self.assertIn(f'Authorship policy result: {decision}; approval eligibility is NOT VERIFIED',
+                              output.getvalue())
 
     def test_rejects_unknown_candidate(self):
         self.users._default_manager.using.return_value.filter.return_value.exists.return_value = False
@@ -174,5 +177,6 @@ class BranchInspectionDatabaseTests(TestCase):
         self.assertIn('Records matching the sync message prefix: 1', output.getvalue())
         self.assertIn('Recorded successful sync events: 2', output.getvalue())
         self.assertIn('Candidate in recorded changes: observed; approval eligibility is NOT VERIFIED', output.getvalue())
+        self.assertIn('Authorship policy result: excluded; approval eligibility is NOT VERIFIED', output.getvalue())
         self.assertTrue(queries.captured_queries)
         self.assertTrue(all(query['sql'].lstrip().upper().startswith('SELECT') for query in queries))

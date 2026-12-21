@@ -81,3 +81,29 @@ class PriorityPolicyTests(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             policy.emergency_approval_roles(policy.Priority.P1, security_relevant=None)
+
+
+class AuthorshipPolicyTests(unittest.TestCase):
+    def test_recorded_users_are_excluded_even_with_missing_identity(self):
+        self.assertEqual(
+            policy.assess_authorship(7, {7, 9, None}),
+            policy.AuthorshipDecision.EXCLUDED,
+        )
+
+    def test_unobserved_users_are_never_cleared(self):
+        for authors in ({7}, {7, None}, set()):
+            with self.subTest(authors=authors):
+                self.assertEqual(
+                    policy.assess_authorship(9, authors),
+                    policy.AuthorshipDecision.UNVERIFIED,
+                )
+
+    def test_caller_cannot_assert_history_is_verified(self):
+        with self.assertRaises(TypeError):
+            policy.assess_authorship(9, {7}, history_verified=True)
+
+    def test_invalid_evidence_is_rejected(self):
+        for candidate, authors in ((0, {7}), (True, {7}), (9, {0}), (9, {True})):
+            with self.subTest(candidate=candidate, authors=authors):
+                with self.assertRaises(ValueError):
+                    policy.assess_authorship(candidate, authors)

@@ -11,8 +11,10 @@
     <dt>Associated branch</dt>
     <dd>{% if visible_branch %}<a href="{{ visible_branch.get_absolute_url }}">{{ visible_branch }}</a>{% elif change.branch_link_id %}Restricted branch{% else %}Not associated{% endif %}</dd>
     <dt>Requester</dt><dd>{{ change.requester_snapshot }}</dd>
+    <dt>Implementer</dt><dd>{% if not change.implementer_id %}Not assigned{% elif visible_implementer %}{{ change.implementer_snapshot }}{% else %}Restricted user{% endif %}</dd>
     <dt>Change type</dt><dd>{{ change.get_change_type_display }}</dd>
     <dt>Impact / urgency / priority</dt><dd>{{ change.impact }} / {{ change.urgency }} / {{ change.priority }}</dd>
+    <dt>Security relevance</dt><dd>{% if change.security_relevant is None %}Not assessed{% elif change.security_relevant %}Yes{% else %}No{% endif %}</dd>
     <dt>Description</dt><dd>{{ change.description|linebreaksbr }}</dd>
     <dt>Business reason</dt><dd>{{ change.reason|linebreaksbr }}</dd>
     <dt>Risk assessment</dt><dd>{{ change.risk_assessment|linebreaksbr }}</dd>
@@ -28,6 +30,25 @@
     <dt>Requested date</dt><dd>{{ change.requested_date|default:"Not specified" }}</dd>
     <dt>Maintenance window</dt><dd>{{ change.window_start|default:"Not specified" }} - {{ change.window_end|default:"Not specified" }}</dd>
   </dl>
+  <h2>Draft plan checks</h2>
+  <p>Partial information only; this is not a preflight check or submission decision. Submission is not available.</p>
+  {% if missing_plan_items %}
+    <p>Missing plan information:</p>
+    <ul>{% for item in missing_plan_items %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>The checked plan information is present.</p>
+  {% endif %}
+  <p>Branch readiness, conflicts, authorship, and merge protection are not verified by these checks. Other requirements also remain.</p>
+  <h2>Approval policy preview</h2>
+  <p>Informational only. This does not establish eligibility or enable approvals.</p>
+  {% if change.change_type == 'standard' %}
+    <p>Standard changes require an eligible pre-approved model; eligibility has not been evaluated.</p>
+  {% elif preview_roles %}
+    {% if change.change_type == 'normal' %}<p>Proposed review order:</p>{% else %}<p>Proposed concurrent roles; emergency classification requires separate authorization:</p>{% endif %}
+    <ul>{% for role in preview_roles %}<li>{{ role }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>Assess security relevance to preview the policy roles.</p>
+  {% endif %}
   <h2>Revision history</h2>
   {% for revision, plan in history %}
     <details>

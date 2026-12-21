@@ -5,6 +5,7 @@
 <div class="container-fluid">
   <div class="alert alert-warning">Branch associations are informational only and do not prevent merges. Drafts cannot be submitted, approved, or merged through this plugin.</div>
   {% if branch_restricted %}<div class="alert alert-info">You cannot change the branch reference without permission to view and change that branch.</div>{% endif %}
+  {% if implementer_restricted %}<div class="alert alert-info">You cannot change the implementer without permission to view that user.</div>{% endif %}
   <form method="post">
     {% csrf_token %}
     {{ form.as_p }}
