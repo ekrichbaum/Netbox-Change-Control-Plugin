@@ -152,6 +152,21 @@ and users with constrained object permissions cannot view or edit excluded
 drafts. With NetBox Branching installed, also verify that drafts remain global
 when a branch is active. These checks do not establish merge safety.
 
+### Read-only inventory compatibility inspection
+
+After updating the plugin, an administrator can inspect the planned inventory
+types without creating a database or modifying inventory:
+
+```sh
+/opt/netbox/venv/bin/python /opt/netbox/netbox/manage.py inspect_change_control_inventory
+```
+
+The command reports model and table availability on the Main connection and
+whether Branching considers each model branchable. It does not inspect object
+permissions or prove that linking, deletion protection, or merging is safe.
+The application plugin's types are reported as unavailable if it is not
+installed. Inventory linking is not implemented.
+
 ### Read-only branch inspection
 
 After updating the plugin, an administrator can inspect an existing disposable

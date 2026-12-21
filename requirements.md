@@ -40,6 +40,20 @@ test and rollback plans, teams involved, notification requirements, and
 requested date. Multiple existing NetBox objects, including devices, can be
 associated with the request.
 
+The initial inventory association is informational and selects objects from
+Main only; branch-created objects are not selectable. The selected types are
+devices, virtual machines, sites, racks, device and virtual-machine interfaces,
+IP addresses, prefixes, VLANs, circuits, and the installed applications,
+application types, software, and software versions provided by
+[`netbox_applications`](https://github.com/ekrichbaum/netbox_applications).
+Associations do not authorize changes or protect branch merges.
+
+Linked Main objects must be protected from deletion through supported
+application paths while linked. Preserve historical identity snapshots, but
+do not expose historical names when the viewer's access cannot be verified.
+Deletion protection, concurrency, cross-schema behavior, and historical access
+still need implementation and validation.
+
 The plugin provisions or binds a dedicated branch and tracks provisioning
 failures. The change request is `Draft`; this is not necessarily the branch's
 own status. Request-related changes must be staged in the branch, not directly
@@ -265,8 +279,9 @@ this purpose.
   Plugin approval and merge actions remain disabled until branch authorship and
   external merge protection can be verified. This does not block existing
   NetBox Branching merge interfaces.
-- Supported object types, authorization for their historical snapshots,
-  branch creation failure recovery, and object-change correlation.
+- Enforcement of inventory deletion protection and authorization for
+  historical snapshots, branch creation failure recovery, and object-change
+  correlation.
 - Retention, legal holds, deletion, evidence export, and whether attachments or
   external evidence references are required.
 
