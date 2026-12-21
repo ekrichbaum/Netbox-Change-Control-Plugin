@@ -69,6 +69,7 @@ class InventoryInspectionTests(SimpleTestCase):
             side_effect=lambda name: name == 'netbox_branching',
         )
         self.installed.start()
+        self.addCleanup(self.installed.stop)
         output = StringIO()
         call_command('inspect_change_control_inventory', stdout=output)
         self.assertIn(
@@ -89,6 +90,7 @@ class InventoryInspectionTests(SimpleTestCase):
             side_effect=find_model,
         )
         self.get_model.start()
+        self.addCleanup(self.get_model.stop)
         self.table_names.return_value.remove(self.models['dcim.site']._meta.db_table)
         output = StringIO()
         with self.assertRaisesMessage(CommandError, 'Some inventory models or tables are unavailable'):

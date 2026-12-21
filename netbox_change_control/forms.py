@@ -83,3 +83,25 @@ class ChangeRequestForm(forms.ModelForm):
         if start and end and end < start:
             raise ValidationError('The maintenance window end must not precede its start.')
         return cleaned
+
+
+class InventoryBrowseForm(forms.Form):
+    object_type = forms.ChoiceField(label='Object type')
+    search = forms.CharField(max_length=200, required=False, label='Search')
+    page = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, inventory_models, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['object_type'].choices = [
+            (label, f'{model._meta.verbose_name_plural} ({model._meta.app_config.verbose_name})')
+            for label, model in inventory_models.items()
+        ]
+
+
+class InventorySelectionForm(forms.Form):
+    object_id = forms.IntegerField(min_value=1)
+    revision_number = forms.IntegerField(min_value=1)
+
+
+class InventoryRevisionForm(forms.Form):
+    revision_number = forms.IntegerField(min_value=1)

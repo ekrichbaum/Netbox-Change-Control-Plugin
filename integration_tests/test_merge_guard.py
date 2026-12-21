@@ -84,6 +84,7 @@ class MergeGuardTests(TestCase):
         with (
             patch('netbox_change_control.apps.is_installed') as installed,
             patch('netbox_change_control.merge_guard.register_merge_guard') as register,
+            patch('netbox_change_control.inventory_guard.register_inventory_guard') as inventory_register,
         ):
             installed.return_value = False
             with self.assertRaisesMessage(ImproperlyConfigured, 'requires NetBox Branching'):
@@ -92,6 +93,7 @@ class MergeGuardTests(TestCase):
             installed.return_value = True
             config.ready()
             register.assert_called_once_with()
+            inventory_register.assert_called_once_with()
 
     def test_status_checks_real_registration_and_table(self):
         class FakeBranch:

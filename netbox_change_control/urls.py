@@ -9,4 +9,6 @@ urlpatterns = [
     path('guard-status/', views.merge_guard_status, name='merge_guard_status'),
     path('<int:pk>/', views.change_request_detail, name='changerequest'),
     path('<int:pk>/edit/', views.change_request_edit, name='changerequest_edit'),
+    path('<int:pk>/inventory/', views.inventory_browse, name='inventory_browse'),
+    path('<int:pk>/inventory/<int:reference_id>/remove/', views.inventory_remove, name='inventory_remove'),
 ]

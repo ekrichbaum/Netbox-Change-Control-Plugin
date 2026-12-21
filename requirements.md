@@ -11,8 +11,9 @@ pre-alpha; see [Current implementation](#current-implementation).
 - Require a compatible NetBox Branching installation and a dedicated branch
   for each request. Request-related supported inventory edits are staged in
   that branch; the plugin controls their merge.
-- Allow direct NetBox changes outside a request. Consequently this plugin
-  cannot guarantee that all production changes follow this workflow.
+- Allow direct NetBox changes outside a request, except for the intended
+  protection against deleting linked objects. Consequently this plugin cannot
+  guarantee that all production changes follow this workflow.
 - Support audit needs relevant to SOC 2, ISO 27001, PCI DSS, HIPAA, and SOX
   where applicable. Neither a schema nor use of this plugin establishes
   compliance.
@@ -52,7 +53,11 @@ Linked Main objects must be protected from deletion through supported
 application paths while linked. Preserve historical identity snapshots, but
 do not expose historical names when the viewer's access cannot be verified.
 Deletion protection, concurrency, cross-schema behavior, and historical access
-still need implementation and validation.
+still need real NetBox and PostgreSQL validation.
+An application deletion signal alone does not serialize deletion against
+concurrent link creation. Branching connections search the branch schema
+before Main, so a table absent from the branch may resolve to Main even when
+the branch connection is used. A guard must account for both cases.
 
 The plugin provisions or binds a dedicated branch and tracks provisioning
 failures. The change request is `Draft`; this is not necessarily the branch's
@@ -393,6 +398,14 @@ permissions and does not establish approval eligibility.
 Draft details also identify missing test and rollback plans and security
 assessment. These partial checks do not establish submission readiness or
 verify branch readiness, conflicts, authorship, or merge protection.
+Draft viewers can browse permitted Main inventory; editors can add and remove
+informational references to visible objects. Revisions preserve identity
+snapshots; removed or currently inaccessible references are redacted in the UI.
+The application deletion guard checks active references and locks the target
+row, but its PostgreSQL concurrency and real NetBox/Branching behavior are
+unverified. It requires READ COMMITTED isolation. Missing migrations or
+database errors can block deletion of supported objects even if unlinked.
+Neither these links nor the guard protect branch merges.
 Installation and draft add/edit have also been manually exercised in NetBox;
 permissions, branching, and concurrency still need real integration validation.
 The governance models are global plain Django models rather than
@@ -405,7 +418,7 @@ calculations are not connected to an authorization or submission workflow.
 The branch reference requires Branching 1.2.5; its historical references reserve
 the branch for one draft and protect the branch record from deletion through
 Django. This does not prevent direct schema deprovisioning or establish merge
-protection. There is no inventory object linkage, API, branch creation,
+protection. There is no API, branch creation,
 submission, approval, or merge action. The internal merge-blocking hooks do not establish
 operational protection; no branches are blocked by default. No compliance or
 operational guarantees are made.

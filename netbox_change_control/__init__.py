@@ -19,6 +19,8 @@ class ChangeControlConfig(PluginConfig):
         super().ready()
         from .merge_guard import register_merge_guard
         register_merge_guard()
+        from .inventory_guard import register_inventory_guard
+        register_inventory_guard()
 
 
 config = ChangeControlConfig

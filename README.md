@@ -16,7 +16,8 @@ field, informational links to existing branches, persistent draft revisions,
 an optional implementer, creation and revision audit events, priority calculation, and an informational
 approval-role preview after security relevance is assessed. Draft details show
 partial plan checks for test and rollback plans and security relevance; these
-do not establish submission readiness. It also contains an older
+do not establish submission readiness. Drafts can reference permitted Main
+inventory objects and preserve their identity snapshots in revisions. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
@@ -26,7 +27,7 @@ protection and authorship have not been validated. An internal, inactive merge
 blocking foundation is registered when Branching is enabled; it is not an
 operational safeguard. A draft's branch reference does **not** block or
 authorize merges, verify authorship, or establish that a branch is dedicated.
-The plugin does **not** provide an API, inventory links, branch creation,
+The plugin does **not** provide an API, branch creation,
 submission, approvals, or an authorized merge workflow. No branches are blocked
 by default. Do not rely on it for change
 management or compliance evidence.
@@ -35,7 +36,8 @@ operational procedures must be addressed before use.
 
 The project aims to support evidence relevant to SOC 2, ISO 27001, PCI DSS,
 HIPAA, and SOX as applicable. It does not establish compliance or guarantee
-that any control is satisfied. Direct NetBox changes are not blocked.
+that any control is satisfied. Direct NetBox changes remain possible, subject
+to the inventory deletion guard described below.
 
 ## Installation
 
@@ -88,6 +90,14 @@ check rather than allowing it, and can affect pages evaluating that check.
 The plugin does not yet create branch blocks or provide a supported way to
 manage them; do not create them manually or rely on these hooks for protection.
 
+The inventory deletion guard is active for supported object types. It checks
+the Main database on application deletion paths, including unrelated deletes;
+a missing migration, database error, or unsupported PostgreSQL isolation level
+can block those deletes. It requires READ COMMITTED isolation and attempts to
+serialize deletion with link creation. Restart every web and worker process
+after migration. Its PostgreSQL concurrency and real NetBox/Branching behavior
+have not been validated; do not rely on it for protection.
+
 ### 3. Install and initialize
 
 After updating both files, run the NetBox upgrade script, then restart NetBox
@@ -117,8 +127,8 @@ To assign an implementer, they need permission to view the user. Only active
 users may be newly assigned. Existing assignments can be retained if the user
 later becomes inactive; assignment grants no additional permissions.
 In NetBox, open **Plugins > Change Control > Change request drafts**, create a
-draft, and optionally select an existing Ready branch. Confirm the association
-and revision history are recorded. See the manual validation checks below
+draft, and optionally select an existing Ready branch or link visible Main
+inventory objects. Confirm the associations and revision history are recorded. See the manual validation checks below
 before relying on any behavior.
 
 A branch may be referenced by only one draft, including after it is replaced
@@ -127,6 +137,12 @@ name and prevent deletion of the branch record through Django while the
 reference exists. A user without permission to view a referenced branch sees
 it as restricted. Direct schema deprovisioning and privileged database changes
 are not prevented by this reference.
+
+Inventory links are informational and grant no object permissions or merge
+authorization. Removing a link requires permission to view its object. Removed
+references are retained in revision evidence, but their names are withheld
+from the UI because current identity and access can no longer be established
+reliably. Direct SQL and privileged access are outside the deletion guard.
 
 ## Prototype tests
 
@@ -165,7 +181,23 @@ The command reports model and table availability on the Main connection and
 whether Branching considers each model branchable. It does not inspect object
 permissions or prove that linking, deletion protection, or merging is safe.
 The application plugin's types are reported as unavailable if it is not
-installed. Inventory linking is not implemented.
+installed.
+
+### Inventory link and deletion validation
+
+On a disposable installation with disposable inventory, verify that an editor
+can link and remove a visible Main object, and that restricted objects cannot
+be linked or disclosed through draft history. Check that a linked Main object
+cannot be deleted through the UI or single-object and bulk APIs, and that it
+can be deleted after its link is removed. Confirm that blocked deletes do not
+produce deletion changelog entries or dispatch deletion events. Check both
+branch-local objects and Main-table fallback while a branch is active.
+
+Separately test concurrent link creation and deletion against PostgreSQL: if
+the link commits first, deletion must fail; if deletion commits first, linking
+must fail. Repeat for the relevant Main and branch-routed paths. These checks
+must not use production inventory, and do not establish protection against
+direct SQL or other privileged changes.
 
 ### Read-only branch inspection
 

@@ -1,0 +1,42 @@
+{% extends 'generic/_base.html' %}
+
+{% block title %}Main inventory for {{ change.ticket_number }}{% endblock %}
+{% block content %}
+<div class="container-fluid">
+  <h1>Browse Main inventory</h1>
+  <p>Only objects on Main are shown. Links are informational and do not protect branch merges.</p>
+  {% if not applications_available %}
+    <p>Application plugin object types are unavailable because the plugin is not installed.</p>
+  {% endif %}
+  <form method="get">
+    {{ form.non_field_errors }}
+    {{ form.object_type.label_tag }} {{ form.object_type }} {{ form.object_type.errors }}
+    {{ form.search.label_tag }} {{ form.search }} {{ form.search.errors }}
+    {{ form.page.errors }}
+    <button class="btn btn-primary" type="submit">Search</button>
+  </form>
+  {% if searched %}
+    <ul>
+      {% for id, name in objects %}
+        <li>
+          {{ name }} (ID {{ id }})
+          {% if can_edit %}
+            <form method="post" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="object_type" value="{{ form.object_type.value }}">
+              <input type="hidden" name="search" value="{{ form.search.value|default_if_none:'' }}">
+              <input type="hidden" name="page" value="{{ form.page.value|default_if_none:'1' }}">
+              <input type="hidden" name="object_id" value="{{ id }}">
+              <input type="hidden" name="revision_number" value="{{ change.revision_number }}">
+              <button class="btn btn-sm btn-outline-primary" type="submit">Link to draft</button>
+            </form>
+          {% endif %}
+        </li>
+      {% empty %}<li>No matching visible objects.</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if previous_url %}<a href="{{ previous_url }}">Previous</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Next</a>{% endif %}
+  <p><a href="{{ change.get_absolute_url }}">Back to draft</a></p>
+</div>
+{% endblock %}

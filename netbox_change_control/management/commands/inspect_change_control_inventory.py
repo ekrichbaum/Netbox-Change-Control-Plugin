@@ -2,24 +2,7 @@ from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
-
-INVENTORY_MODELS = (
-    'dcim.device',
-    'virtualization.virtualmachine',
-    'dcim.site',
-    'dcim.rack',
-    'dcim.interface',
-    'virtualization.vminterface',
-    'ipam.ipaddress',
-    'ipam.prefix',
-    'ipam.vlan',
-    'circuits.circuit',
-    'adestis_netbox_applications.installedapplication',
-    'adestis_netbox_applications.installedapplicationtypes',
-    'adestis_netbox_applications.software',
-    'adestis_netbox_applications.softwareversion',
-)
-APPLICATIONS_PLUGIN = 'adestis_netbox_applications'
+from netbox_change_control.inventory import APPLICATIONS_PLUGIN, INVENTORY_MODELS
 
 
 class Command(BaseCommand):

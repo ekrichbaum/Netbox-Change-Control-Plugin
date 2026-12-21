@@ -7,6 +7,7 @@
   {% if can_edit %}
     <a class="btn btn-primary mb-3" href="{% url 'plugins:netbox_change_control:changerequest_edit' change.pk %}">Edit draft</a>
   {% endif %}
+  <a class="btn btn-outline-secondary mb-3" href="{% url 'plugins:netbox_change_control:inventory_browse' change.pk %}">Browse Main inventory</a>
   <dl>
     <dt>Associated branch</dt>
     <dd>{% if visible_branch %}<a href="{{ visible_branch.get_absolute_url }}">{{ visible_branch }}</a>{% elif change.branch_link_id %}Restricted branch{% else %}Not associated{% endif %}</dd>
@@ -30,6 +31,26 @@
     <dt>Requested date</dt><dd>{{ change.requested_date|default:"Not specified" }}</dd>
     <dt>Maintenance window</dt><dd>{{ change.window_start|default:"Not specified" }} - {{ change.window_end|default:"Not specified" }}</dd>
   </dl>
+  <h2>Linked Main inventory</h2>
+  <p>Links are informational and do not protect branch merges.</p>
+  <ul>
+    {% for reference, visible in inventory %}
+      <li>
+        {% if visible %}
+          {{ reference.name_snapshot }} ({{ reference.object_type }}, ID {{ reference.object_id }})
+          {% if can_edit %}
+            <form method="post" class="d-inline" action="{% url 'plugins:netbox_change_control:inventory_remove' change.pk reference.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="revision_number" value="{{ change.revision_number }}">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Remove</button>
+            </form>
+          {% endif %}
+        {% else %}
+          Restricted or unavailable object
+        {% endif %}
+      </li>
+    {% empty %}<li>No linked objects.</li>{% endfor %}
+  </ul>
   <h2>Draft plan checks</h2>
   <p>Partial information only; this is not a preflight check or submission decision. Submission is not available.</p>
   {% if missing_plan_items %}

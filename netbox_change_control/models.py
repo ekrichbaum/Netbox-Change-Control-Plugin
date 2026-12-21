@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
+from django.db.models import Q
 from django.urls import reverse
 
 from utilities.querysets import RestrictedQuerySet
@@ -112,3 +113,25 @@ class BranchReference(models.Model):
         'netbox_branching.Branch', on_delete=models.PROTECT, related_name='change_control_reference'
     )
     name_snapshot = models.CharField(max_length=100)
+
+
+class InventoryReference(models.Model):
+    change_request = models.ForeignKey(
+        ChangeRequest, on_delete=models.PROTECT, related_name='inventory_references'
+    )
+    object_type = models.CharField(max_length=100)
+    object_id = models.PositiveBigIntegerField()
+    name_snapshot = models.TextField()
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=('change_request', 'object_type', 'object_id'),
+                condition=Q(active=True),
+                name='cc_active_inventory_unique',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=('object_type', 'object_id', 'active'), name='cc_inventory_lookup_idx'),
+        ]

@@ -3,10 +3,12 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from netbox_branching.models import Branch
+from netbox_branching.utilities import deactivate_branch
 
 from .access import visible_users
 from .forms import PLAN_FIELDS
-from .models import AuditEvent, BranchReference, ChangeRequest, ChangeRevision
+from .inventory import inventory_model
+from .models import AuditEvent, BranchReference, ChangeRequest, ChangeRevision, InventoryReference
 from .policy import calculate_priority
 
 
@@ -22,6 +24,10 @@ class InvalidImplementer(ValidationError):
     pass
 
 
+class InvalidInventory(ValidationError):
+    pass
+
+
 def _plan(change):
     reference = change.branch_link if change.branch_link_id else None
     return {
@@ -34,7 +40,34 @@ def _plan(change):
         'branch': (
             {'id': reference.branch_id, 'name': reference.name_snapshot} if reference else None
         ),
+        'inventory_objects': [
+            {
+                'reference_id': item.pk, 'type': item.object_type,
+                'id': item.object_id, 'name': item.name_snapshot,
+            }
+            for item in change.inventory_references.using('default').filter(active=True).order_by('pk')
+        ],
     }
+
+
+def _record_revision(change, actor, previous, current):
+    revision = ChangeRevision.objects.using('default').create(
+        change_request=change,
+        number=change.revision_number,
+        actor=actor,
+        actor_snapshot=actor.get_username(),
+        plan=current,
+    )
+    AuditEvent.objects.using('default').create(
+        change_request=change,
+        revision=revision,
+        actor=actor,
+        actor_snapshot=actor.get_username(),
+        event_type='created' if previous is None else 'revised',
+        details={'changed_fields': [
+            field for field in current if previous is None or previous[field] != current[field]
+        ]},
+    )
 
 
 def save_draft(*, actor, data, pk=None, expected_revision=None):
@@ -134,21 +167,74 @@ def save_draft(*, actor, data, pk=None, expected_revision=None):
         if not ChangeRequest.objects.using('default').restrict(actor, action).filter(pk=change.pk).exists():
             raise PermissionDenied
 
-        revision = ChangeRevision.objects.using('default').create(
-            change_request=change,
-            number=change.revision_number,
-            actor=actor,
-            actor_snapshot=actor.get_username(),
-            plan=current,
+        _record_revision(change, actor, previous, current)
+        return change
+
+
+def _lock_inventory_change(actor, pk, expected_revision):
+    if not actor.is_authenticated or not actor.is_active or not actor.has_perm(
+        'netbox_change_control.change_changerequest'
+    ) or not actor.has_perm('netbox_change_control.view_changerequest'):
+        raise PermissionDenied
+    change = (
+        ChangeRequest.objects.using('default').restrict(actor, 'view').restrict(actor, 'change')
+        .select_for_update(of=('self',)).get(pk=pk)
+    )
+    if expected_revision != change.revision_number:
+        raise StaleRevision('This draft changed since you opened it. Reload and try again.')
+    return change
+
+
+def _visible_inventory_object(actor, label, object_id):
+    model = inventory_model(label)
+    if model is None or type(object_id) is not int or object_id < 1:
+        raise InvalidInventory('The selected inventory object is unavailable.')
+    with deactivate_branch():
+        obj = (
+            model.objects.using('default').restrict(actor, 'view').order_by().select_for_update(of=('self',))
+            .filter(pk=object_id).first()
         )
-        AuditEvent.objects.using('default').create(
-            change_request=change,
-            revision=revision,
-            actor=actor,
-            actor_snapshot=actor.get_username(),
-            event_type='created' if previous is None else 'revised',
-            details={'changed_fields': [
-                field for field in current if previous is None or previous[field] != current[field]
-            ]},
+        if obj is None:
+            raise InvalidInventory('The selected inventory object is unavailable or not visible.')
+        return str(obj)
+
+
+def _record_inventory_revision(change, actor, previous):
+    change.revision_number += 1
+    change.save(using='default')
+    if not ChangeRequest.objects.using('default').restrict(actor, 'change').filter(pk=change.pk).exists():
+        raise PermissionDenied
+    _record_revision(change, actor, previous, _plan(change))
+
+
+def add_inventory_reference(*, actor, pk, object_type, object_id, expected_revision):
+    with transaction.atomic(using='default'):
+        change = _lock_inventory_change(actor, pk, expected_revision)
+        name = _visible_inventory_object(actor, object_type, object_id)
+        if change.inventory_references.using('default').filter(
+            object_type=object_type, object_id=object_id, active=True,
+        ).exists():
+            return change
+        previous = _plan(change)
+        InventoryReference.objects.using('default').create(
+            change_request=change, object_type=object_type,
+            object_id=object_id, name_snapshot=name,
         )
+        _record_inventory_revision(change, actor, previous)
+        return change
+
+
+def remove_inventory_reference(*, actor, pk, reference_id, expected_revision):
+    with transaction.atomic(using='default'):
+        change = _lock_inventory_change(actor, pk, expected_revision)
+        reference = change.inventory_references.using('default').filter(
+            pk=reference_id, active=True,
+        ).first()
+        if reference is None:
+            raise InvalidInventory('The inventory reference is unavailable.')
+        _visible_inventory_object(actor, reference.object_type, reference.object_id)
+        previous = _plan(change)
+        reference.active = False
+        reference.save(using='default', update_fields=('active',))
+        _record_inventory_revision(change, actor, previous)
         return change
