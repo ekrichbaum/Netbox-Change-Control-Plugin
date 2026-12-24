@@ -17,7 +17,8 @@ an optional implementer, creation and revision audit events, priority calculatio
 approval-role preview after security relevance is assessed. Draft details show
 partial plan checks for test and rollback plans and security relevance; these
 do not establish submission readiness. Drafts can reference permitted Main
-inventory objects and preserve their identity snapshots in revisions. It also contains an older
+inventory objects and preserve their identity snapshots in revisions. Drafts can
+also request asynchronous creation of an informational branch. It also contains an older
 in-memory approval prototype and independent policy calculations; neither is
 connected to an authenticated approval workflow.
 
@@ -27,8 +28,8 @@ protection and authorship have not been validated. An internal, inactive merge
 blocking foundation is registered when Branching is enabled; it is not an
 operational safeguard. A draft's branch reference does **not** block or
 authorize merges, verify authorship, or establish that a branch is dedicated.
-The plugin does **not** provide an API, branch creation,
-submission, approvals, or an authorized merge workflow. No branches are blocked
+The plugin does **not** provide an API, submission, approvals, or an authorized
+merge workflow. No branches are blocked
 by default. Do not rely on it for change
 management or compliance evidence.
 Approver eligibility, retention, access controls, evidence integrity, and
@@ -96,7 +97,7 @@ a missing migration, database error, or unsupported PostgreSQL isolation level
 can block those deletes. It requires READ COMMITTED isolation and attempts to
 serialize deletion with link creation. Restart every web and worker process
 after migration. Its PostgreSQL concurrency and real NetBox/Branching behavior
-have not been validated; do not rely on it for protection.
+have received only limited testing; do not rely on it for protection.
 
 ### 3. Install and initialize
 
@@ -130,6 +131,21 @@ In NetBox, open **Plugins > Change Control > Change request drafts**, create a
 draft, and optionally select an existing Ready branch or link visible Main
 inventory objects. Confirm the associations and revision history are recorded. See the manual validation checks below
 before relying on any behavior.
+
+A draft editor with Branching `add`, `view`, and `change` permissions can
+create a branch from the draft. The generated name includes the ticket number
+and revision. Provisioning is asynchronous; use the Branching branch and job
+pages to check its status. A failed branch can be replaced without deleting
+the failed branch or its historical reference. A branch in `New` or
+`Provisioning` cannot be detached or replaced through the draft.
+
+An enqueue error can occur after the branch and draft revision have committed:
+the request may fail even though a branch exists. Check the draft, branch,
+and job before taking further action. A branch stuck in `New` may require
+administrator investigation; this plugin does not yet provide a safe
+reconciliation or retry action. Automatic creation and failure recovery have
+not been tested against a real NetBox/Branching installation. Do not rely on
+the association for merge protection.
 
 A branch may be referenced by only one draft, including after it is replaced
 or removed from that draft. Historical references retain the branch's original
@@ -184,6 +200,29 @@ The application plugin's types are reported as unavailable if it is not
 installed.
 
 ### Inventory link and deletion validation
+
+On a disposable NetBox 4.7.7 and Branching 1.2.5 installation running
+commit `841d7cc`, the following checks were reported as passing:
+
+- A linked Main site was protected through the UI and single-object and bulk
+  APIs; an unlinked site could be deleted. A blocked bulk delete left both
+  the linked and unlinked sites present, and blocked API deletes produced no
+  deletion changelog entry.
+- Deletion in a branch did not delete the linked Main site. Main inventory
+  browsing while a branch was active showed a Main site, not a branch-only site.
+- A linked Software object was protected until its link was removed. Deleting
+  its parent was blocked while a child Software object was linked. A site
+  linked to two drafts remained protected until both links were removed.
+- Removed inventory was redacted in an older revision, and the newer revision
+  no longer listed it. A concurrent Main delete waited for a pending link to
+  commit and then returned 409, leaving the site and link intact.
+- Linking the same site twice did not create another active link or revision.
+  A stale inventory selection in a second tab was rejected after the draft
+  changed in the first tab.
+
+These are limited checks, not a validation of every supported model or path.
+Deletion-first concurrency, Main-table fallback through a branch, constrained
+inventory permissions, and webhook or event dispatch remain unverified.
 
 On a disposable installation with disposable inventory, verify that an editor
 can link and remove a visible Main object, and that restricted objects cannot

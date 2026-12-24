@@ -2,6 +2,8 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
+from netbox.api.viewsets.mixins import discard_events_on_rollback
+from netbox_branching.choices import BranchStatusChoices
 from netbox_branching.models import Branch
 from netbox_branching.utilities import deactivate_branch
 
@@ -133,6 +135,10 @@ def save_draft(*, actor, data, pk=None, expected_revision=None):
             }
             if any(branch_id not in permitted for branch_id in branch_ids):
                 raise InvalidBranch('You must be able to view and change the selected and current branches.')
+            if current_branch_id and permitted[current_branch_id].status in (
+                BranchStatusChoices.NEW, BranchStatusChoices.PROVISIONING,
+            ):
+                raise InvalidBranch('A branch being provisioned cannot be removed or replaced.')
             if selected_id is not None:
                 selected = permitted[selected_id]
                 if not selected.ready:
@@ -199,12 +205,46 @@ def _visible_inventory_object(actor, label, object_id):
         return str(obj)
 
 
-def _record_inventory_revision(change, actor, previous):
+def _record_changed_revision(change, actor, previous):
     change.revision_number += 1
     change.save(using='default')
     if not ChangeRequest.objects.using('default').restrict(actor, 'change').filter(pk=change.pk).exists():
         raise PermissionDenied
     _record_revision(change, actor, previous, _plan(change))
+
+
+def create_draft_branch(*, actor, pk, expected_revision):
+    if not all(actor.has_perm(f'netbox_branching.{action}_branch') for action in ('add', 'view', 'change')):
+        raise PermissionDenied
+    with (
+        deactivate_branch(),
+        transaction.atomic(using='default'),
+        discard_events_on_rollback(create_draft_branch, using='default'),
+    ):
+        change = _lock_inventory_change(actor, pk, expected_revision)
+        if change.branch_link_id:
+            branch_id = change.branch_link.branch_id
+            branch = (
+                Branch.objects.using('default').restrict(actor, 'view').restrict(actor, 'change')
+                .select_for_update(of=('self',)).filter(pk=branch_id).first()
+            )
+            if branch is None:
+                raise InvalidBranch('You must be able to view and change the current branch.')
+            if branch.status != BranchStatusChoices.FAILED:
+                raise InvalidBranch('A branch is already associated with this draft.')
+        previous = _plan(change)
+        branch = Branch(name=f'{change.ticket_number}-r{change.revision_number + 1}', owner=actor)
+        branch.full_clean()
+        branch.save(using='default')
+        for action in ('add', 'view', 'change'):
+            if not Branch.objects.using('default').restrict(actor, action).filter(pk=branch.pk).exists():
+                raise PermissionDenied
+        reference = BranchReference.objects.using('default').create(
+            change_request=change, branch=branch, name_snapshot=branch.name,
+        )
+        change.branch_link = reference
+        _record_changed_revision(change, actor, previous)
+        return change
 
 
 def add_inventory_reference(*, actor, pk, object_type, object_id, expected_revision):
@@ -220,7 +260,7 @@ def add_inventory_reference(*, actor, pk, object_type, object_id, expected_revis
             change_request=change, object_type=object_type,
             object_id=object_id, name_snapshot=name,
         )
-        _record_inventory_revision(change, actor, previous)
+        _record_changed_revision(change, actor, previous)
         return change
 
 
@@ -236,5 +276,5 @@ def remove_inventory_reference(*, actor, pk, reference_id, expected_revision):
         previous = _plan(change)
         reference.active = False
         reference.save(using='default', update_fields=('active',))
-        _record_inventory_revision(change, actor, previous)
+        _record_changed_revision(change, actor, previous)
         return change

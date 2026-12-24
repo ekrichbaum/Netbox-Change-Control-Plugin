@@ -271,6 +271,31 @@ controls. Permission changes alone do not close the concurrent
 merge-and-binding race; no permission changes have been made or validated for
 this purpose.
 
+#### Branch creation investigation
+
+In Branching 1.2.5, saving a new `Branch` normally creates a provisioning
+job; the UI sets its owner to the requesting user. NetBox 4.7.7 creates the
+job record and schedules its RQ enqueue on transaction commit. Consequently,
+an enqueue failure after commit can leave a persisted branch and job even if
+the request reports an error. A retry must reconcile existing records rather
+than blindly create another branch. This behavior is based on source
+inspection, not a live failure test.
+
+Provisioning is asynchronous: `New` or `Provisioning` is not `Ready`.
+Branching marks failed provisioning as `Failed`; an interrupted partial
+provision cannot be resumed and its documented recovery is to delete and
+create a new branch. Existing Change Control branch references protect the
+branch from deletion and reserve it for a draft, so a failed branch associated
+at creation needs an explicit, audited recovery and retention design before
+automatic creation is implemented. The chosen policy is to retain failed
+branches and their history and allow a replacement without deleting them; the
+draft UI now supports this for branches in `Failed` status. It shows the
+associated branch's status and links to Branching for job details; it does not
+reconcile lost queue entries or provide a retry for branches stuck in `New`.
+Creation and recovery have not been tested with real NetBox or RQ. Branch
+creation remains informational: it does not establish complete
+authorship, dedication, or merge protection.
+
 ## Decisions still needed
 
 - Implementation and enforcement details for role membership, standard-change
@@ -402,10 +427,15 @@ Draft viewers can browse permitted Main inventory; editors can add and remove
 informational references to visible objects. Revisions preserve identity
 snapshots; removed or currently inaccessible references are redacted in the UI.
 The application deletion guard checks active references and locks the target
-row, but its PostgreSQL concurrency and real NetBox/Branching behavior are
-unverified. It requires READ COMMITTED isolation. Missing migrations or
+row. Limited real NetBox/Branching and link-first PostgreSQL concurrency checks
+have passed; deletion-first concurrency and other paths remain unverified.
+It requires READ COMMITTED isolation. Missing migrations or
 database errors can block deletion of supported objects even if unlinked.
 Neither these links nor the guard protect branch merges.
+Draft editors with Branching add, view, and change permissions can request a
+new informational branch or replace a failed one. The branch and revision are
+recorded before asynchronous provisioning is confirmed. Pending or stuck
+creation, enqueue failures, and recovery need real integration validation.
 Installation and draft add/edit have also been manually exercised in NetBox;
 permissions, branching, and concurrency still need real integration validation.
 The governance models are global plain Django models rather than
@@ -418,8 +448,7 @@ calculations are not connected to an authorization or submission workflow.
 The branch reference requires Branching 1.2.5; its historical references reserve
 the branch for one draft and protect the branch record from deletion through
 Django. This does not prevent direct schema deprovisioning or establish merge
-protection. There is no API, branch creation,
-submission, approval, or merge action. The internal merge-blocking hooks do not establish
+protection. There is no API, submission, approval, or merge action. The internal merge-blocking hooks do not establish
 operational protection; no branches are blocked by default. No compliance or
 operational guarantees are made.
 

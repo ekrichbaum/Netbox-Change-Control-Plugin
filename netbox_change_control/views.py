@@ -1,7 +1,7 @@
 from urllib.parse import urlencode
 
 from django.core.paginator import EmptyPage, Paginator
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import TextField
 from django.db.models.functions import Cast
 from django.http import Http404, HttpResponseBadRequest, JsonResponse
@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from netbox_branching.choices import BranchStatusChoices
 from netbox_branching.models import Branch
 from netbox_branching.utilities import deactivate_branch
 
@@ -22,7 +23,7 @@ from .models import ChangeRequest
 from .policy import emergency_approval_roles, normal_approval_order
 from .services import (
     InvalidBranch, InvalidImplementer, InvalidInventory, StaleRevision, add_inventory_reference,
-    remove_inventory_reference, save_draft,
+    create_draft_branch, remove_inventory_reference, save_draft,
 )
 
 
@@ -59,6 +60,24 @@ def change_request_list(request):
     return render(request, 'netbox_change_control/changerequest_list.html', {
         'changes': _visible_requests(request.user),
     })
+
+
+@require_http_methods(['POST'])
+def change_request_create_branch(request, pk):
+    _require_permission(request.user, 'view')
+    _require_permission(request.user, 'change')
+    form = InventoryRevisionForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest('A valid draft revision is required.', content_type='text/plain')
+    try:
+        change = create_draft_branch(
+            actor=request.user, pk=pk, expected_revision=form.cleaned_data['revision_number'],
+        )
+    except ValidationError as exc:
+        return HttpResponseBadRequest('; '.join(exc.messages), content_type='text/plain')
+    except ChangeRequest.DoesNotExist as exc:
+        raise Http404 from exc
+    return redirect(change.get_absolute_url())
 
 
 @never_cache
@@ -235,6 +254,12 @@ def change_request_detail(request, pk):
     ]
     if change.security_relevant is None:
         missing_plan_items.append('Security relevance assessment')
+    visible_branch = visible.get(change.branch_link.branch_id) if change.branch_link_id else None
+    can_create_branch = (
+        _can_edit_request(request.user, pk)
+        and all(request.user.has_perm(f'netbox_branching.{action}_branch') for action in ('add', 'view', 'change'))
+        and (not change.branch_link_id or (visible_branch and visible_branch.status == BranchStatusChoices.FAILED))
+    )
     return render(request, 'netbox_change_control/changerequest_detail.html', {
         'change': change,
         'history': history,
@@ -242,7 +267,8 @@ def change_request_detail(request, pk):
         'preview_roles': preview_roles,
         'missing_plan_items': missing_plan_items,
         'visible_implementer': change.implementer_id in visible_implementer_ids,
-        'visible_branch': visible.get(change.branch_link.branch_id) if change.branch_link_id else None,
+        'visible_branch': visible_branch,
+        'can_create_branch': can_create_branch,
         'can_edit': _can_edit_request(request.user, pk),
     })
 

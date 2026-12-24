@@ -11,6 +11,9 @@
   <dl>
     <dt>Associated branch</dt>
     <dd>{% if visible_branch %}<a href="{{ visible_branch.get_absolute_url }}">{{ visible_branch }}</a>{% elif change.branch_link_id %}Restricted branch{% else %}Not associated{% endif %}</dd>
+    {% if visible_branch %}
+      <dt>Branch status</dt><dd>{{ visible_branch.get_status_display }}</dd>
+    {% endif %}
     <dt>Requester</dt><dd>{{ change.requester_snapshot }}</dd>
     <dt>Implementer</dt><dd>{% if not change.implementer_id %}Not assigned{% elif visible_implementer %}{{ change.implementer_snapshot }}{% else %}Restricted user{% endif %}</dd>
     <dt>Change type</dt><dd>{{ change.get_change_type_display }}</dd>
@@ -31,6 +34,19 @@
     <dt>Requested date</dt><dd>{{ change.requested_date|default:"Not specified" }}</dd>
     <dt>Maintenance window</dt><dd>{{ change.window_start|default:"Not specified" }} - {{ change.window_end|default:"Not specified" }}</dd>
   </dl>
+  {% if can_create_branch %}
+    <form method="post" action="{% url 'plugins:netbox_change_control:create_branch' change.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="revision_number" value="{{ change.revision_number }}">
+      <button class="btn btn-outline-primary" type="submit">{% if visible_branch %}Create replacement branch{% else %}Create branch{% endif %}</button>
+    </form>
+    <p>Provisioning runs in the background. The branch is informational and does not protect merges.
+      A failed branch remains protected and is not deleted when replaced.</p>
+  {% endif %}
+  {% if visible_branch and not visible_branch.ready %}
+    <p>Check the Branching branch and its provisioning job for progress or errors. A New branch may
+      indicate an enqueue failure; do not retry without checking the existing branch and job.</p>
+  {% endif %}
   <h2>Linked Main inventory</h2>
   <p>Links are informational and do not protect branch merges.</p>
   <ul>

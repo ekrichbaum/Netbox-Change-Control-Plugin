@@ -3,19 +3,22 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
+from integration_tests.settings import clear_events
 from netbox_branching.models import Branch
 
 from netbox_change_control.forms import ChangeRequestForm
 from netbox_change_control.models import (
     AuditEvent, BranchMergeBlock, BranchReference, ChangeRequest, ChangeRevision,
 )
-from netbox_change_control.services import InvalidBranch, InvalidImplementer, StaleRevision, save_draft
+from netbox_change_control.services import (
+    InvalidBranch, InvalidImplementer, StaleRevision, create_draft_branch, save_draft,
+)
 from utilities.querysets import RestrictedQuerySet
 
 
@@ -35,6 +38,113 @@ class DraftTests(TestCase):
         form = ChangeRequestForm(data={**self.data, **overrides}, user=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         return form.cleaned_data
+
+    def grant_branch_creation_permissions(self):
+        self.user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label='netbox_branching',
+            codename__in=('add_branch', 'view_branch', 'change_branch'),
+        ))
+        self.user = get_user_model().objects.get(pk=self.user.pk)
+
+    def test_create_and_replace_failed_branch_preserves_evidence(self):
+        self.grant_branch_creation_permissions()
+        change = save_draft(actor=self.user, data=self.cleaned())
+        self.client.force_login(self.user)
+        url = reverse('plugins:netbox_change_control:create_branch', args=[change.pk])
+        self.assertContains(self.client.get(change.get_absolute_url()), 'Create branch')
+        response = self.client.post(url, {'revision_number': 1})
+        self.assertEqual(response.status_code, 302)
+        change.refresh_from_db()
+        first = change.branch_link.branch
+        self.assertEqual(first.owner, self.user)
+        self.assertEqual(change.revisions.get(number=2).plan['branch']['id'], first.pk)
+        self.assertEqual(self.client.post(url, {'revision_number': 1}).status_code, 400)
+        self.assertEqual(self.client.post(url, {'revision_number': 2}).status_code, 400)
+        first.status = 'failed'
+        first.save()
+        self.assertContains(self.client.get(change.get_absolute_url()), 'Create replacement branch')
+        self.assertEqual(self.client.post(url, {'revision_number': 2}).status_code, 302)
+        change.refresh_from_db()
+        self.assertNotEqual(change.branch_link.branch_id, first.pk)
+        self.assertEqual(change.branch_references.count(), 2)
+        self.assertTrue(Branch.objects.filter(pk=first.pk).exists())
+        with self.assertRaises(ProtectedError), transaction.atomic():
+            first.delete()
+        self.assertEqual(change.revisions.get(number=3).plan['branch']['id'], change.branch_link.branch_id)
+
+    def test_branch_creation_denies_permissions_and_rolls_back_audit_failure(self):
+        change = save_draft(actor=self.user, data=self.cleaned())
+        with self.assertRaises(PermissionDenied):
+            create_draft_branch(actor=self.user, pk=change.pk, expected_revision=1)
+        self.grant_branch_creation_permissions()
+        original_save = Branch.save
+        queued = []
+
+        def save_with_enqueue(branch, *args, **kwargs):
+            original_save(branch, *args, **kwargs)
+            transaction.on_commit(lambda: queued.append(branch.pk), using=kwargs.get('using'))
+
+        with (
+            patch.object(Branch, 'save', save_with_enqueue),
+            patch.object(AuditEvent.objects, 'using') as using,
+            patch.object(clear_events, 'send') as clear,
+        ):
+            using.return_value.create.side_effect = RuntimeError('audit unavailable')
+            with self.captureOnCommitCallbacks(execute=True):
+                with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
+                    create_draft_branch(actor=self.user, pk=change.pk, expected_revision=1)
+            clear.assert_called_once()
+        self.assertEqual(queued, [])
+        change.refresh_from_db()
+        self.assertIsNone(change.branch_link_id)
+        self.assertFalse(Branch.objects.exists())
+        self.assertEqual(change.revision_number, 1)
+
+    def test_branch_creation_rechecks_branch_constraints(self):
+        self.grant_branch_creation_permissions()
+        change = save_draft(actor=self.user, data=self.cleaned())
+        original_restrict = RestrictedQuerySet.restrict
+
+        def restrict(queryset, user, action='view'):
+            if queryset.model is Branch and action == 'add':
+                return queryset.none()
+            return original_restrict(queryset, user, action)
+
+        with patch.object(RestrictedQuerySet, 'restrict', restrict):
+            with self.assertRaises(PermissionDenied):
+                create_draft_branch(actor=self.user, pk=change.pk, expected_revision=1)
+        self.assertFalse(Branch.objects.exists())
+        self.assertFalse(BranchReference.objects.exists())
+
+    def test_enqueue_failure_retains_pending_branch_and_prevents_duplicate(self):
+        self.grant_branch_creation_permissions()
+        change = save_draft(actor=self.user, data=self.cleaned())
+        original_save = Branch.save
+
+        def save_with_failed_enqueue(branch, *args, **kwargs):
+            branch.status = 'new'
+            original_save(branch, *args, **kwargs)
+
+            def enqueue():
+                raise RuntimeError('queue unavailable')
+
+            transaction.on_commit(enqueue, using=kwargs.get('using'))
+
+        with patch.object(Branch, 'save', save_with_failed_enqueue), patch.object(clear_events, 'send') as clear:
+            with self.assertRaisesMessage(RuntimeError, 'queue unavailable'):
+                with self.captureOnCommitCallbacks(execute=True):
+                    create_draft_branch(actor=self.user, pk=change.pk, expected_revision=1)
+            clear.assert_not_called()
+        change.refresh_from_db()
+        self.assertEqual(change.branch_link.branch.status, 'new')
+        self.assertEqual(change.revision_number, 2)
+        with self.assertRaises(InvalidBranch):
+            create_draft_branch(actor=self.user, pk=change.pk, expected_revision=2)
+        form = ChangeRequestForm(data={**self.data, 'revision_number': 2}, instance=change, user=self.user)
+        self.assertTrue(form.is_valid(), form.errors)
+        with self.assertRaisesMessage(InvalidBranch, 'being provisioned'):
+            save_draft(actor=self.user, data=form.cleaned_data, pk=change.pk, expected_revision=2)
+        self.assertEqual(Branch.objects.count(), 1)
 
     def test_create_and_revise_preserves_snapshots_and_audit(self):
         change = save_draft(actor=self.user, data=self.cleaned())

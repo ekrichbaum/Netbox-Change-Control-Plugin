@@ -2,10 +2,12 @@
 
 import sys
 import types
+from contextlib import contextmanager
 from pathlib import Path
 
 from django.apps import AppConfig
-from django.db import models
+from django.db import models, transaction
+from django.dispatch import Signal
 
 
 sys.path.insert(0, str(Path(__file__).parent / 'stubs'))
@@ -15,6 +17,29 @@ plugins = types.ModuleType('netbox.plugins')
 plugins.PluginConfig = AppConfig
 sys.modules['netbox'] = netbox
 sys.modules['netbox.plugins'] = plugins
+netbox_api = types.ModuleType('netbox.api')
+netbox_api.__path__ = []
+netbox_viewsets = types.ModuleType('netbox.api.viewsets')
+netbox_viewsets.__path__ = []
+netbox_mixins = types.ModuleType('netbox.api.viewsets.mixins')
+clear_events = Signal()
+
+
+@contextmanager
+def discard_events_on_rollback(sender, using=None):
+    try:
+        yield
+    except Exception:
+        clear_events.send(sender=sender)
+        raise
+    if transaction.get_connection(using).needs_rollback:
+        clear_events.send(sender=sender)
+
+
+netbox_mixins.discard_events_on_rollback = discard_events_on_rollback
+sys.modules['netbox.api'] = netbox_api
+sys.modules['netbox.api.viewsets'] = netbox_viewsets
+sys.modules['netbox.api.viewsets.mixins'] = netbox_mixins
 
 
 class RestrictedQuerySet(models.QuerySet):
